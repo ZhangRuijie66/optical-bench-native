@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="OpticalBench.App.Controls.FloatingElementControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <!-- 单个元件的浮动控制条：未选中=chip；选中=六自由度面板 -->
+    <Grid x:Name="Root" HorizontalAlignment="Left" VerticalAlignment="Top">
+
+        <Border x:Name="Chip"
+                Background="{ThemeResource ObNeutralBackground1}"
+                BorderBrush="{ThemeResource ObNeutralStroke1}"
+                BorderThickness="{StaticResource ObBorderAll}"
+                CornerRadius="{StaticResource ObCornerPill}"
+                Padding="{StaticResource ObPadXS}"
+                Translation="0,0,16">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <StackPanel Orientation="Horizontal" Spacing="{StaticResource ObSpacingXS}">
+                <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{ThemeResource ObBrandForeground1}" VerticalAlignment="Center" />
+                <TextBlock x:Name="NameText" MaxWidth="104" FontSize="{ThemeResource ObFontSizeBase200}"
+                           Foreground="{ThemeResource ObNeutralForeground2}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                <Button x:Name="SelectButton" Content="选中" MinWidth="44"
+                        Height="{StaticResource ObHeightRow}" Padding="{StaticResource ObPadXS}"
+                        FontSize="{ThemeResource ObFontSizeBase200}" />
+            </StackPanel>
+        </Border>
+
+        <Border x:Name="Panel" Visibility="Collapsed" Width="{StaticResource ObHudWidth}"
+                Background="{ThemeResource ObNeutralBackground1}"
+                BorderBrush="{ThemeResource ObBrandStroke1}"
+                BorderThickness="{StaticResource ObBorderAll}"
+                CornerRadius="{StaticResource ObCornerXLarge}"
+                Padding="{StaticResource ObPadS}" Translation="0,0,16">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <StackPanel Spacing="{StaticResource ObSpacingXS}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="PanelName" FontSize="{ThemeResource ObFontSizeBase300}"
+                               FontWeight="{StaticResource ObWeightSemibold}"
+                               Foreground="{ThemeResource ObNeutralForeground1}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Button x:Name="DeselectButton" Grid.Column="1" Content="取消选中"
+                            FontSize="{ThemeResource ObFontSizeBase200}" MinWidth="64"
+                            Padding="{StaticResource ObPadXS}" />
+                </Grid>
+                <StackPanel x:Name="RowsHost" />
+                <TextBlock FontSize="{ThemeResource ObFontSizeBase200}"
+                           Foreground="{ThemeResource ObNeutralForeground3}"
+                           Text="Shift 精调 0.1 · 长按连续 · 方向键微调" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

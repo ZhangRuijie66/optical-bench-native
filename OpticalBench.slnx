@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OpticalBench.App/OpticalBench.App.csproj" />
+    <Project Path="src/OpticalBench.Core/OpticalBench.Core.csproj" />
+    <Project Path="src/OpticalBench.Render/OpticalBench.Render.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OpticalBench.Core.Tests/OpticalBench.Core.Tests.csproj" />
+  </Folder>
+</Solution>

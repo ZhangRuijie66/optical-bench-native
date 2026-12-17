@@ -1,0 +1,244 @@
+using System.Numerics;
+using OpticalBench.Core.Assembly;
+using OpticalBench.Core.Geometry;
+using OpticalBench.Core.Model;
+using OpticalBench.Core.Patterns;
+using OpticalBench.Core.Render;
+using OpticalBench.Core.Theme;
+
+namespace OpticalBench.Core.Geometry;
+
+/// <summary>每元件被光线击中的 plus/minus 次数，用于背光侧判定。</summary>
+public readonly record struct HitSides(int Plus, int Minus);
+
+/// <summary>场景几何构建选项。</summary>
+public sealed class GeometryOptions
+{
+    public string? SelectedId { get; init; }
+    public bool IsDark { get; init; }
+    public bool ShowIncidentRays { get; init; } = true;
+    public bool ShowEmissionRays { get; init; } = true;
+
+    /// <summary>是否生成光束体积网格（半透明锥台管）；默认开——「默认用光束而不是光线渲染」。光线仍由 AppendRays 叠加，由界面层决定。</summary>
+    public bool ShowBeams { get; init; } = true;
+
+    /// <summary>
+    /// 光束包络（来自引擎 <c>TraceResult.Beams</c>）。为空表示没有光束——此时 Build 不生成任何光束网格。
+    /// <see cref="ShowBeams"/> 为真时按 <see cref="ShowIncidentRays"/> / <see cref="ShowEmissionRays"/> 过滤后放样。
+    /// </summary>
+    public IReadOnlyList<Beam>? Beams { get; init; }
+
+    /// <summary>每元件 id → plus/minus 命中计数；为空时按最近光源估计背光侧。</summary>
+    public IReadOnlyDictionary<string, HitSides>? HitSides { get; init; }
+}
+
+/// <summary>
+/// 把 Model 层场景转成 Render 层可直接绘制的纯 CPU 数据：
+/// 元件本体 + 结构件 + 选中线框/台面光环 + 光线显示开关。
+/// </summary>
+public static class SceneGeometry
+{
+    private const float RayIntensityCutoff = 1e-3f;
+    private const float FeatureAngleDeg = 30f;
+
+    public static RenderScene Build(Scene scene, GeometryOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        options ??= new GeometryOptions();
+
+        var result = new RenderScene
+        {
+            Table = TableSpec.Default,
+            SelectedTag = null,
+            ShowIncidentRays = options.ShowIncidentRays,
+            ShowEmissionRays = options.ShowEmissionRays,
+        };
+
+        var textures = PatternBinder.Build(scene);
+        var selectedBodies = new List<MeshPart>();
+        var selectedAll = new List<MeshPart>();
+
+        foreach (var el in scene.Elements)
+        {
+            if (!el.Visible) continue;
+
+            // 物理高度装配（接杆定长 + 支架内滑动）：先同步 el.Pos.Z，再判背光侧、建本体与结构件，同一高度口径。
+            HeightAssembly.ComputeStack(el);
+            int back = ResolveBackSide(el, options, scene);
+
+            var bodies = ElementMeshes.Build(el, options.IsDark, back,
+                textures.TryGetValue(el.Id, out var tex) ? tex : null);
+            var mounts = MountMeshes.Build(el, options.IsDark, back);
+
+            result.Meshes.AddRange(bodies);
+            result.Meshes.AddRange(mounts);
+
+            if (options.SelectedId is not null &&
+                string.Equals(el.Id, options.SelectedId, StringComparison.Ordinal))
+            {
+                result.SelectedTag = el.Id;
+                selectedBodies.AddRange(bodies);
+                selectedAll.AddRange(bodies);
+                selectedAll.AddRange(mounts);
+            }
+        }
+
+        if (result.SelectedTag is not null)
+        {
+            var selected = scene.FindById(result.SelectedTag);
+            if (selected is not null)
+            {
+                result.Outlines.AddRange(ExtractFeatureEdges(selectedBodies));
+                var ring = BuildGroundRing(selected, selectedAll, options.IsDark);
+                result.Rings.Add(ring);
+            }
+        }
+
+        // 光束体积网格：ShowBeams 为真且拿到光束包络时生成；
+        // 按 Beam.IsEmission 过滤（入射光 / 出射光开关与光线共用同一组开关）。
+        if (options.ShowBeams && options.Beams is { Count: > 0 })
+        {
+            var visibleBeams = new List<Beam>(options.Beams.Count);
+            foreach (var beam in options.Beams)
+            {
+                if (beam is null) continue;
+                if (beam.IsEmission ? options.ShowEmissionRays : options.ShowIncidentRays)
+                    visibleBeams.Add(beam);
+            }
+            if (visibleBeams.Count > 0)
+                result.Meshes.AddRange(BeamMeshes.Build(visibleBeams, options.IsDark));
+        }
+
+        return result;
+    }
+
+    /// <summary>把追迹折线拆成线段；强度 &lt; 1e-3 的段丢弃。</summary>
+    public static void AppendRays(RenderScene target, IEnumerable<RayPolyline> rays)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(rays);
+        foreach (var polyline in rays)
+        {
+            var points = polyline.Points;
+            if (points is null || points.Length < 2) continue;
+            if (!(polyline.Intensity >= RayIntensityCutoff)) continue;
+            for (int i = 0; i + 1 < points.Length; i++)
+                target.Rays.Add(new RaySegment(points[i], points[i + 1],
+                    polyline.Color, polyline.Intensity, polyline.IsEmission));
+        }
+    }
+
+    /// <summary>website backSide：命中统计优先，否则按最近光源与元件法向估计。</summary>
+    private static int ResolveBackSide(OpticalElement el, GeometryOptions options, Scene scene)
+    {
+        if (options.HitSides is not null && options.HitSides.TryGetValue(el.Id, out var hits)
+            && hits.Plus + hits.Minus > 0)
+            return hits.Plus >= hits.Minus ? 1 : -1;
+
+        OpticalElement? nearest = null;
+        double best = double.PositiveInfinity;
+        foreach (var src in scene.Sources)
+        {
+            if (!src.Visible) continue;
+            var dd = (el.Pos - src.Pos).LengthSquared();
+            if (dd < best) { best = dd; nearest = src; }
+        }
+        if (nearest is null) return 1;
+        var w = ElementBasis.Of(el).W;
+        return Vector3.Dot(el.Pos - nearest.Pos, w) >= 0 ? 1 : -1;
+    }
+
+    /// <summary>特征边：相邻三角面法线夹角 &gt; 30° 的边。</summary>
+    private static List<OutlineSegment> ExtractFeatureEdges(IEnumerable<MeshPart> meshes)
+    {
+        var faces = new Dictionary<string, (Vector3 A, Vector3 B, Vector3 Normal)>();
+        var sharp = new HashSet<string>();
+        var threshold = MathF.Cos(FeatureAngleDeg * MathF.PI / 180f);
+
+        foreach (var part in meshes)
+        {
+            var pos = part.Positions;
+            var idx = part.Indices;
+            for (int i = 0; i + 2 < idx.Length; i += 3)
+            {
+                int ia = (int)idx[i], ib = (int)idx[i + 1], ic = (int)idx[i + 2];
+                if ((uint)ia >= (uint)pos.Length || (uint)ib >= (uint)pos.Length || (uint)ic >= (uint)pos.Length)
+                    continue;
+                var a = pos[ia]; var b = pos[ib]; var c = pos[ic];
+                var n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared() < 1e-12f) continue;
+                n = Vector3.Normalize(n);
+
+                foreach (var (p, q) in new[] { (a, b), (b, c), (c, a) })
+                {
+                    var key = EdgeKeyOf(p, q);
+                    if (faces.TryGetValue(key, out var other))
+                    {
+                        if (MathF.Abs(Vector3.Dot(n, other.Normal)) < threshold)
+                        {
+                            sharp.Add(key);
+                            faces.Remove(key);
+                        }
+                    }
+                    else
+                    {
+                        faces[key] = (p, q, n);
+                    }
+                }
+            }
+        }
+
+        var result = new List<OutlineSegment>(sharp.Count);
+        foreach (var key in sharp)
+        {
+            if (faces.TryGetValue(key, out var edge))
+                result.Add(new OutlineSegment(edge.A, edge.B));
+            // 已被移除的重复边用 key 还原端点（见下方 EdgeKeyOf 的自反性质）
+            else result.Add(new OutlineSegment(EdgeStart(key), EdgeEnd(key)));
+        }
+        return result;
+    }
+
+    private static Vector3 Quantize(Vector3 v) => new(
+        MathF.Round(v.X, 3), MathF.Round(v.Y, 3), MathF.Round(v.Z, 3));
+
+    private static string Format(Vector3 v) =>
+        $"{Quantize(v).X:0.000},{Quantize(v).Y:0.000},{Quantize(v).Z:0.000}";
+
+    private static string EdgeKeyOf(Vector3 p, Vector3 q)
+    {
+        var a = Format(p); var b = Format(q);
+        return string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
+    }
+
+    private static Vector3 EdgeStart(string key)
+    {
+        var s = key.AsSpan(0, key.IndexOf('|'));
+        var parts = s.ToString().Split(',');
+        return new Vector3(float.Parse(parts[0]), float.Parse(parts[1]), float.Parse(parts[2]));
+    }
+
+    private static Vector3 EdgeEnd(string key)
+    {
+        var s = key.AsSpan(key.IndexOf('|') + 1);
+        var parts = s.ToString().Split(',');
+        return new Vector3(float.Parse(parts[0]), float.Parse(parts[1]), float.Parse(parts[2]));
+    }
+
+    private static GroundRing BuildGroundRing(OpticalElement el, IReadOnlyList<MeshPart> parts, bool dark)
+    {
+        float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
+        float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+        foreach (var part in parts)
+            foreach (var p in part.Positions)
+            {
+                minX = MathF.Min(minX, p.X); maxX = MathF.Max(maxX, p.X);
+                minY = MathF.Min(minY, p.Y); maxY = MathF.Max(maxY, p.Y);
+            }
+        float radius = float.IsPositiveInfinity(minX)
+            ? 12f
+            : MathF.Max(maxX - minX, maxY - minY) * 0.5f + 6f;
+        return new GroundRing(new Vector3(el.Pos.X, el.Pos.Y, 0.8f), radius,
+            ScenePalette.Get("SelectionOutline", dark));
+    }
+}

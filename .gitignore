@@ -1,0 +1,24 @@
+# 构建产物
+bin/
+obj/
+publish/
+
+# IDE / 工具
+.vs/
+.vscode/
+*.user
+*.suo
+*.userprefs
+
+# 运行期临时文件
+*.log
+*.tmp
+~$*
+
+# 本地验证产物（截图、探针输出等）
+_audit_*/
+_tl_tmp/
+
+# 验收截图等产物
+artifacts/
+

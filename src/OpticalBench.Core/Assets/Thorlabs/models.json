@@ -1,0 +1,947 @@
+{
+ "source": "Thorlabs 官方 3D CAD (STEP) 模型，经 tools/thorlabs/convert_step_models.py 转换为三角网格",
+ "generated": "2026-12-17",
+ "totalTris": 325741,
+ "models": {
+  "SM1L03": {
+   "part": "SM1L03",
+   "file": "SM1L03.step",
+   "material": "black",
+   "verts": 4674,
+   "tris": 4114,
+   "idx16": true,
+   "pos": 0,
+   "nrm": 56088,
+   "idx": 70112,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -5.715,
+    15.157,
+    15.24,
+    5.715
+   ],
+   "volume": 2062.5
+  },
+  "SM1L05": {
+   "part": "SM1L05",
+   "file": "SM1L05.step",
+   "material": "black",
+   "verts": 4404,
+   "tris": 3862,
+   "idx16": true,
+   "pos": 94796,
+   "nrm": 147644,
+   "idx": 160856,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -8.255,
+    15.157,
+    15.24,
+    8.255
+   ],
+   "volume": 3040.1
+  },
+  "SM1L10": {
+   "part": "SM1L10",
+   "file": "SM1L10.step",
+   "material": "black",
+   "verts": 4390,
+   "tris": 3858,
+   "idx16": true,
+   "pos": 184028,
+   "nrm": 236708,
+   "idx": 249880,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -14.605,
+    15.157,
+    15.24,
+    14.605
+   ],
+   "volume": 5371.0
+  },
+  "SM1L15": {
+   "part": "SM1L15",
+   "file": "SM1L15.step",
+   "material": "black",
+   "verts": 4356,
+   "tris": 3818,
+   "idx16": true,
+   "pos": 273028,
+   "nrm": 325300,
+   "idx": 338368,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -20.955,
+    15.157,
+    15.24,
+    20.955
+   ],
+   "volume": 7758.0
+  },
+  "SM1L20": {
+   "part": "SM1L20",
+   "file": "SM1L20.step",
+   "material": "black",
+   "verts": 4480,
+   "tris": 3942,
+   "idx16": true,
+   "pos": 361276,
+   "nrm": 415036,
+   "idx": 428476,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -27.305,
+    15.157,
+    15.24,
+    27.305
+   ],
+   "volume": 10097.5
+  },
+  "SM1L25": {
+   "part": "SM1L25",
+   "file": "SM1L25.step",
+   "material": "black",
+   "verts": 4394,
+   "tris": 3854,
+   "idx16": true,
+   "pos": 452128,
+   "nrm": 504856,
+   "idx": 518040,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -33.655,
+    15.157,
+    15.24,
+    33.655
+   ],
+   "volume": 12487.1
+  },
+  "SM1L30": {
+   "part": "SM1L30",
+   "file": "SM1L30.step",
+   "material": "black",
+   "verts": 4658,
+   "tris": 4098,
+   "idx16": true,
+   "pos": 541164,
+   "nrm": 597060,
+   "idx": 611036,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -40.005,
+    15.157,
+    15.24,
+    40.005
+   ],
+   "volume": 14824.0
+  },
+  "SM1L35": {
+   "part": "SM1L35",
+   "file": "SM1L35.step",
+   "material": "black",
+   "verts": 4616,
+   "tris": 4042,
+   "idx16": true,
+   "pos": 635624,
+   "nrm": 691016,
+   "idx": 704864,
+   "bbox": [
+    -15.157,
+    -15.24,
+    -46.355,
+    15.157,
+    15.24,
+    46.355
+   ],
+   "volume": 17197.6
+  },
+  "SM1L40": {
+   "part": "SM1L40",
+   "file": "SM1L40.step",
+   "material": "black",
+   "verts": 4330,
+   "tris": 3794,
+   "idx16": true,
+   "pos": 729116,
+   "nrm": 781076,
+   "idx": 794068,
+   "bbox": [
+    -15.24,
+    -15.157,
+    -52.705,
+    15.24,
+    15.157,
+    52.705
+   ],
+   "volume": 19605.8
+  },
+  "SM2L03": {
+   "part": "SM2L03",
+   "file": "SM2L03.step",
+   "material": "black",
+   "verts": 4974,
+   "tris": 4432,
+   "idx16": true,
+   "pos": 816832,
+   "nrm": 876520,
+   "idx": 891444,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -5.715,
+    27.94,
+    27.845,
+    5.715
+   ],
+   "volume": 4521.5
+  },
+  "SM2L05": {
+   "part": "SM2L05",
+   "file": "SM2L05.step",
+   "material": "black",
+   "verts": 4828,
+   "tris": 4300,
+   "idx16": true,
+   "pos": 918036,
+   "nrm": 975972,
+   "idx": 990456,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -8.255,
+    27.94,
+    27.845,
+    8.255
+   ],
+   "volume": 6328.1
+  },
+  "SM2L10": {
+   "part": "SM2L10",
+   "file": "SM2L10.step",
+   "material": "black",
+   "verts": 4690,
+   "tris": 4176,
+   "idx16": true,
+   "pos": 1016256,
+   "nrm": 1072536,
+   "idx": 1086608,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -14.605,
+    27.94,
+    27.845,
+    14.605
+   ],
+   "volume": 10818.2
+  },
+  "SM2L15": {
+   "part": "SM2L15",
+   "file": "SM2L15.step",
+   "material": "black",
+   "verts": 4648,
+   "tris": 4120,
+   "idx16": true,
+   "pos": 1111664,
+   "nrm": 1167440,
+   "idx": 1181384,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -20.955,
+    27.94,
+    27.845,
+    20.955
+   ],
+   "volume": 15269.8
+  },
+  "SM2L20": {
+   "part": "SM2L20",
+   "file": "SM2L20.step",
+   "material": "black",
+   "verts": 4776,
+   "tris": 4256,
+   "idx16": true,
+   "pos": 1206104,
+   "nrm": 1263416,
+   "idx": 1277744,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -27.305,
+    27.94,
+    27.845,
+    27.305
+   ],
+   "volume": 19798.4
+  },
+  "SM2L27": {
+   "part": "SM2L27",
+   "file": "SM2L27.step",
+   "material": "black",
+   "verts": 4670,
+   "tris": 4168,
+   "idx16": true,
+   "pos": 1303280,
+   "nrm": 1359320,
+   "idx": 1373332,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -36.195,
+    27.94,
+    27.845,
+    36.195
+   ],
+   "volume": 26084.6
+  },
+  "SM2L30": {
+   "part": "SM2L30",
+   "file": "SM2L30.step",
+   "material": "black",
+   "verts": 4966,
+   "tris": 4424,
+   "idx16": true,
+   "pos": 1398340,
+   "nrm": 1457932,
+   "idx": 1472832,
+   "bbox": [
+    -27.94,
+    -27.845,
+    -40.005,
+    27.94,
+    27.845,
+    40.005
+   ],
+   "volume": 28778.6
+  },
+  "TR50": {
+   "part": "TR50/M",
+   "file": "TR50_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1499376,
+   "nrm": 1520760,
+   "idx": 1526108,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    54.966
+   ],
+   "volume": 5929.3
+  },
+  "TR100": {
+   "part": "TR100/M",
+   "file": "TR100_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1536560,
+   "nrm": 1557944,
+   "idx": 1563292,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    104.953
+   ],
+   "volume": 12183.2
+  },
+  "TR150": {
+   "part": "TR150/M",
+   "file": "TR150_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1573744,
+   "nrm": 1595128,
+   "idx": 1600476,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    155.321
+   ],
+   "volume": 18437.2
+  },
+  "TR200": {
+   "part": "TR200/M",
+   "file": "TR200_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1610928,
+   "nrm": 1632312,
+   "idx": 1637660,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    205.334
+   ],
+   "volume": 24694.2
+  },
+  "TR250": {
+   "part": "TR250/M",
+   "file": "TR250_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1648112,
+   "nrm": 1669496,
+   "idx": 1674844,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    255.321
+   ],
+   "volume": 30948.1
+  },
+  "TR300": {
+   "part": "TR300/M",
+   "file": "TR300_M.step",
+   "material": "silver",
+   "verts": 1782,
+   "tris": 1742,
+   "idx16": true,
+   "pos": 1685296,
+   "nrm": 1706680,
+   "idx": 1712028,
+   "bbox": [
+    -6.291,
+    -6.337,
+    0.0,
+    6.291,
+    6.337,
+    305.333
+   ],
+   "volume": 37205.2
+  },
+  "SM1RC": {
+   "part": "SM1RC",
+   "file": "SM1RC.step",
+   "material": "black",
+   "verts": 4666,
+   "tris": 4100,
+   "idx16": true,
+   "pos": 1722480,
+   "nrm": 1778472,
+   "idx": 1792472,
+   "bbox": [
+    -17.78,
+    -22.098,
+    -5.08,
+    17.78,
+    22.592,
+    5.08
+   ],
+   "volume": 6434.4
+  },
+  "SM2RC": {
+   "part": "SM2RC/M",
+   "file": "SM2RC_M.step",
+   "material": "black",
+   "verts": 4822,
+   "tris": 4234,
+   "idx16": true,
+   "pos": 1817072,
+   "nrm": 1874936,
+   "idx": 1889404,
+   "bbox": [
+    -31.75,
+    -36.83,
+    -6.35,
+    31.75,
+    38.092,
+    6.35
+   ],
+   "volume": 20888.8
+  },
+  "LMR1": {
+   "part": "LMR1/M",
+   "file": "LMR1_M.step",
+   "material": "black",
+   "verts": 3798,
+   "tris": 3532,
+   "idx16": true,
+   "pos": 1914808,
+   "nrm": 1960384,
+   "idx": 1971780,
+   "bbox": [
+    -15.236,
+    -22.099,
+    -5.08,
+    15.244,
+    15.239,
+    5.08
+   ],
+   "volume": 3364.5
+  },
+  "LMR2": {
+   "part": "LMR2/M",
+   "file": "LMR2_M.step",
+   "material": "black",
+   "verts": 3770,
+   "tris": 3314,
+   "idx16": true,
+   "pos": 1992972,
+   "nrm": 2038212,
+   "idx": 2049524,
+   "bbox": [
+    -27.94,
+    -34.418,
+    -6.346,
+    27.94,
+    27.939,
+    6.354
+   ],
+   "volume": 7151.0
+  },
+  "KM100": {
+   "part": "KM100",
+   "file": "KM100.step",
+   "material": "black",
+   "verts": 12846,
+   "tris": 12176,
+   "idx16": true,
+   "pos": 2069408,
+   "nrm": 2223560,
+   "idx": 2262100,
+   "bbox": [
+    -26.399,
+    -26.415,
+    -0.001,
+    25.956,
+    26.02,
+    39.31
+   ],
+   "volume": 20646.1
+  },
+  "KM200": {
+   "part": "KM200",
+   "file": "KM200.step",
+   "material": "black",
+   "verts": 25382,
+   "tris": 26134,
+   "idx16": true,
+   "pos": 2335156,
+   "nrm": 2639740,
+   "idx": 2715888,
+   "bbox": [
+    -37.734,
+    -39.624,
+    -0.0,
+    39.624,
+    37.846,
+    42.359
+   ],
+   "volume": 44220.8
+  },
+  "KCB1": {
+   "part": "KCB1/M",
+   "file": "KCB1_M.step",
+   "material": "black",
+   "verts": 24405,
+   "tris": 27722,
+   "idx16": true,
+   "pos": 2872692,
+   "nrm": 3165552,
+   "idx": 3238768,
+   "bbox": [
+    -33.042,
+    -24.13,
+    -18.245,
+    33.042,
+    24.13,
+    33.042
+   ],
+   "volume": 48968.8
+  },
+  "CP33": {
+   "part": "CP33",
+   "file": "CP33.step",
+   "material": "black",
+   "verts": 8350,
+   "tris": 7590,
+   "idx16": true,
+   "pos": 3405100,
+   "nrm": 3505300,
+   "idx": 3530352,
+   "bbox": [
+    -20.32,
+    -20.32,
+    -4.445,
+    20.32,
+    20.32,
+    4.445
+   ],
+   "volume": 8908.2
+  },
+  "LCP34": {
+   "part": "LCP34/M",
+   "file": "LCP34_M.step",
+   "material": "black",
+   "verts": 12402,
+   "tris": 11672,
+   "idx16": true,
+   "pos": 3575892,
+   "nrm": 3724716,
+   "idx": 3761924,
+   "bbox": [
+    -35.56,
+    -35.555,
+    -6.354,
+    35.56,
+    35.565,
+    6.346
+   ],
+   "volume": 36882.6
+  },
+  "C4W": {
+   "part": "C4W",
+   "file": "C4W.step",
+   "material": "black",
+   "verts": 7054,
+   "tris": 6420,
+   "idx16": true,
+   "pos": 3831956,
+   "nrm": 3916604,
+   "idx": 3937768,
+   "bbox": [
+    -25.4,
+    -19.812,
+    -25.4,
+    25.4,
+    19.812,
+    25.4
+   ],
+   "volume": 30831.8
+  },
+  "CCM1-BS013": {
+   "part": "CCM1-BS013/M",
+   "file": "CCM1-BS013_M.step",
+   "material": "black",
+   "verts": 12782,
+   "tris": 11520,
+   "idx16": true,
+   "pos": 3976288,
+   "nrm": 4129672,
+   "idx": 4168020,
+   "bbox": [
+    -19.05,
+    -19.05,
+    -19.05,
+    19.05,
+    19.05,
+    19.05
+   ],
+   "volume": 35657.0
+  },
+  "ER2": {
+   "part": "ER2",
+   "file": "ER2.step",
+   "material": "silver",
+   "verts": 4956,
+   "tris": 4792,
+   "idx16": true,
+   "pos": 4237140,
+   "nrm": 4296612,
+   "idx": 4311480,
+   "bbox": [
+    -2.967,
+    -2.997,
+    -27.686,
+    2.967,
+    2.997,
+    27.686
+   ],
+   "volume": 1417.7
+  },
+  "PB1": {
+   "part": "PB1",
+   "file": "PB1.step",
+   "material": "black",
+   "verts": 5118,
+   "tris": 4660,
+   "idx16": true,
+   "pos": 4340232,
+   "nrm": 4401648,
+   "idx": 4417004,
+   "bbox": [
+    -31.42,
+    -31.491,
+    -0.002,
+    31.426,
+    31.501,
+    10.158
+   ],
+   "volume": 27536.0
+  },
+  "DT12XY": {
+   "part": "DT12XY/M",
+   "file": "DT12XY_M.step",
+   "material": "black",
+   "verts": 23292,
+   "tris": 20028,
+   "idx16": true,
+   "pos": 4444964,
+   "nrm": 4724468,
+   "idx": 4794344,
+   "bbox": [
+    -21.503,
+    -15.138,
+    0.001,
+    30.637,
+    30.642,
+    35.637
+   ],
+   "volume": 24421.3
+  },
+  "RP005": {
+   "part": "RP005/M",
+   "file": "RP005_M.step",
+   "material": "black",
+   "verts": 28286,
+   "tris": 23924,
+   "idx16": true,
+   "pos": 4914512,
+   "nrm": 5253944,
+   "idx": 5338804,
+   "bbox": [
+    -19.05,
+    -19.05,
+    -0.0,
+    19.05,
+    19.05,
+    17.018
+   ],
+   "volume": 12691.2
+  },
+  "LPVISE100-A": {
+   "part": "LPVISE100-A",
+   "file": "LPVISE100-A.step",
+   "material": "optic",
+   "verts": 2339,
+   "tris": 2121,
+   "idx16": true,
+   "pos": 5482348,
+   "nrm": 5510416,
+   "idx": 5517436,
+   "bbox": [
+    -12.697,
+    -12.7,
+    -1.649,
+    12.703,
+    12.7,
+    1.651
+   ],
+   "volume": 1647.5
+  },
+  "PH1": {
+   "part": "PH1/M",
+   "file": "PH1_M.step",
+   "material": "black",
+   "verts": 8486,
+   "tris": 10694,
+   "idx16": true,
+   "pos": 5530164,
+   "nrm": 5631996,
+   "idx": 5657456,
+   "bbox": [
+    -12.373,
+    -22.914,
+    0.0,
+    12.373,
+    12.5,
+    25.4
+   ],
+   "volume": 10488.8
+  },
+  "PH1.5": {
+   "part": "PH1.5/M",
+   "file": "PH1.5_M.step",
+   "material": "black",
+   "verts": 8486,
+   "tris": 10694,
+   "idx16": true,
+   "pos": 5721620,
+   "nrm": 5823452,
+   "idx": 5848912,
+   "bbox": [
+    -12.373,
+    -22.914,
+    0.0,
+    12.373,
+    12.5,
+    38.1
+   ],
+   "volume": 14978.2
+  },
+  "PH50": {
+   "part": "PH50/M",
+   "file": "PH50_M.step",
+   "material": "black",
+   "verts": 9214,
+   "tris": 11326,
+   "idx16": true,
+   "pos": 5913076,
+   "nrm": 6023644,
+   "idx": 6051288,
+   "bbox": [
+    -12.372,
+    -22.517,
+    -0.001,
+    12.374,
+    12.5,
+    49.999
+   ],
+   "volume": 19122.4
+  },
+  "PH75": {
+   "part": "PH75/M",
+   "file": "PH75_M.step",
+   "material": "black",
+   "verts": 9214,
+   "tris": 11326,
+   "idx16": true,
+   "pos": 6119244,
+   "nrm": 6229812,
+   "idx": 6257456,
+   "bbox": [
+    -12.372,
+    -22.513,
+    0.005,
+    12.373,
+    12.504,
+    75.005
+   ],
+   "volume": 27957.5
+  },
+  "PH100": {
+   "part": "PH100/M",
+   "file": "PH100_M.step",
+   "material": "black",
+   "verts": 9214,
+   "tris": 11326,
+   "idx16": true,
+   "pos": 6325412,
+   "nrm": 6435980,
+   "idx": 6463624,
+   "bbox": [
+    -12.372,
+    -22.513,
+    0.005,
+    12.373,
+    12.504,
+    100.005
+   ],
+   "volume": 36798.3
+  },
+  "PH150": {
+   "part": "PH150/M",
+   "file": "PH150_M.step",
+   "material": "black",
+   "verts": 9214,
+   "tris": 11326,
+   "idx16": true,
+   "pos": 6531580,
+   "nrm": 6642148,
+   "idx": 6669792,
+   "bbox": [
+    -12.372,
+    -22.513,
+    0.005,
+    12.373,
+    12.504,
+    150.005
+   ],
+   "volume": 54479.9
+  },
+  "BE1": {
+   "part": "BE1/M",
+   "file": "BE1_M.step",
+   "material": "silver",
+   "verts": 3732,
+   "tris": 3276,
+   "idx16": true,
+   "pos": 6737748,
+   "nrm": 6782532,
+   "idx": 6793728,
+   "bbox": [
+    -15.875,
+    -15.875,
+    0.001,
+    15.875,
+    15.875,
+    12.32
+   ],
+   "volume": 3816.7
+  },
+  "CF125C": {
+   "part": "CF125C/M",
+   "file": "CF125C_M.step",
+   "material": "silver",
+   "verts": 3332,
+   "tris": 2798,
+   "idx16": true,
+   "pos": 6813384,
+   "nrm": 6853368,
+   "idx": 6863364,
+   "bbox": [
+    -18.161,
+    -69.977,
+    -0.004,
+    18.161,
+    3.81,
+    12.188
+   ],
+   "volume": 10599.1
+  },
+  "CF125C-SCREW": {
+   "part": "CF125C/M",
+   "file": "CF125C_M.step",
+   "material": "silver",
+   "verts": 3510,
+   "tris": 3326,
+   "idx16": true,
+   "pos": 6880152,
+   "nrm": 6922272,
+   "idx": 6932804,
+   "bbox": [
+    -6.35,
+    -6.292,
+    -3.56,
+    6.35,
+    6.292,
+    12.092
+   ],
+   "volume": 707.3
+  }
+ }
+}

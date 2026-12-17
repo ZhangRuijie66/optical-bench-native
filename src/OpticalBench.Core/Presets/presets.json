@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "notes": {
+    "format": "每个 preset 的 elements 是「增量定义」，加载时 = defaultsFor(type) + 覆盖（与网站 loadPreset 一致）。",
+    "preset-scope": "显微预设按「宽场荧光光路」交付：结构光栅 depth 改为 0（原网站默认 1 = 结构光），元件保留，用户可自行调回 1 观察莫尔条纹；不含 SIM 重构面板。",
+    "laser-color": "显微预设激光 color 为 wlToColor(450) 的计算值 #0046ff（网站源码写的是函数调用，不是字面量）。",
+    "laser-numRays": "显微预设 numRays 441 会被引擎钳制到 400（与网站一致）。",
+    "diverging": "diverging 类型无库按钮、无预设，仅引擎支持。"
+  },
+  "presets": [
+    {
+      "id": "preset-lens",
+      "label": "示例·成像",
+      "title": "凸透镜成像示例",
+      "elements": [
+        { "type": "point", "pos": [-300, 0, 100], "fan": 22, "numRays": 11, "color": "#e6a700" },
+        { "type": "lens", "pos": [0, 0, 100], "f": 100, "diameter": 50.8 },
+        { "type": "screen", "pos": [150, 0, 100], "width": 80, "height": 80 }
+      ]
+    },
+    {
+      "id": "preset-telescope",
+      "label": "示例·望远",
+      "title": "望远镜示例",
+      "elements": [
+        { "type": "collimated", "pos": [-500, 0, 100], "beamDiameter": 30, "numRays": 25, "color": "#e6a700" },
+        { "type": "lens", "pos": [0, 0, 100], "f": 200, "diameter": 50.8 },
+        { "type": "lens", "pos": [250, 0, 100], "f": 50, "diameter": 25.4 },
+        { "type": "screen", "pos": [450, 0, 100], "width": 60, "height": 60 }
+      ]
+    },
+    {
+      "id": "preset-prism",
+      "label": "示例·色散",
+      "title": "棱镜色散示例",
+      "elements": [
+        { "type": "collimated", "pos": [-350, 0, 100], "beamDiameter": 16, "numRays": 1, "color": "#ffffff", "white": true },
+        { "type": "prism", "pos": [0, 0, 100], "apexAngle": 60, "baseAngle": 60, "side": 60, "height": 50, "n": 1.5168, "dispersion": 0.04, "yaw": -40.5, "faceBase": false },
+        { "type": "screen", "pos": [284.3, 247.6, 100], "yaw": 41.16, "width": 120, "height": 100 }
+      ]
+    },
+    {
+      "id": "preset-pol",
+      "label": "示例·偏振",
+      "title": "马吕斯定律：转动第二片偏振片透光轴，光斑明暗按 cos²θ 变化（0°最亮，90°消光）",
+      "elements": [
+        { "type": "laser", "pos": [-300, 0, 100], "pol": "linear", "polAngle": 0 },
+        { "type": "polarizer", "pos": [-100, 0, 100], "axis": 0 },
+        { "type": "polarizer", "pos": [0, 0, 100], "axis": 60 },
+        { "type": "screen", "pos": [200, 0, 100], "width": 40, "height": 40 }
+      ]
+    },
+    {
+      "id": "preset-scope",
+      "label": "示例·显微",
+      "title": "荧光显微镜光路（宽场）：激光 → 扩束 → 结构光栅 → 激发滤光片 → 激发透镜 → 二向色镜 → 物镜 → 样品 → 筒镜 → 相机",
+      "elements": [
+        { "type": "laser", "pos": [-560, 0, 100], "numRays": 441, "wavelength": 450, "color": "#0046ff" },
+        { "type": "lens", "pos": [-500, 0, 100], "f": -30, "diameter": 25.4 },
+        { "type": "lens", "pos": [-230, 0, 100], "f": 300, "diameter": 25.4 },
+        { "type": "grating", "pos": [-150, 0, 100], "period": 3, "depth": 0, "phase": 0, "width": 40, "height": 40 },
+        { "type": "filter", "pos": [-80, 0, 100], "ftype": "bp", "cutoff": 450, "bandwidth": 40, "diameter": 25.4 },
+        { "type": "lens", "pos": [0, 0, 100], "f": 150, "diameter": 25.4 },
+        { "type": "dichroic", "pos": [150, 0, 100], "yaw": 45, "cutoff": 505, "Rshort": 0.98, "Rlong": 0.04, "diameter": 50.8 },
+        { "type": "dump", "pos": [330, 0, 100], "yaw": 180, "width": 60, "height": 60 },
+        { "type": "lens", "pos": [150, -150, 100], "yaw": -90, "f": 150, "diameter": 25.4 },
+        { "type": "fluorophore", "pos": [150, -300, 100], "yaw": 90, "width": 20, "height": 20, "exWL": 450, "exBW": 40, "emWL": 550, "QY": 0.6, "fan": 10, "numRays": 1, "emitMode": "horizontal", "pattern": "snowflake", "patternPeriod": 4 },
+        { "type": "lens", "pos": [150, 150, 100], "yaw": 90, "f": 150, "diameter": 25.4 },
+        { "type": "screen", "pos": [150, 300, 100], "yaw": -90, "width": 60, "height": 60 }
+      ]
+    }
+  ]
+}

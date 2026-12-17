@@ -1,0 +1,272 @@
+<!-- 由 tools/build_tokens.py 生成，请勿手改。
+     来源：@fluentui/tokens@1.0.0-alpha.25 + 北大红 #94070A + WCAG 2.2 AA -->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <Color x:Key="ObColorNeutralForeground1">#242424</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground1" Color="{ThemeResource ObColorNeutralForeground1}" />
+            <Color x:Key="ObColorNeutralForeground2">#424242</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground2" Color="{ThemeResource ObColorNeutralForeground2}" />
+            <Color x:Key="ObColorNeutralForeground3">#616161</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground3" Color="{ThemeResource ObColorNeutralForeground3}" />
+            <Color x:Key="ObColorNeutralForeground4">#707070</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground4" Color="{ThemeResource ObColorNeutralForeground4}" />
+            <Color x:Key="ObColorNeutralForegroundDisabled">#BDBDBD</Color>
+            <SolidColorBrush x:Key="ObNeutralForegroundDisabled" Color="{ThemeResource ObColorNeutralForegroundDisabled}" />
+            <Color x:Key="ObColorNeutralBackground1">#FFFFFF</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1" Color="{ThemeResource ObColorNeutralBackground1}" />
+            <Color x:Key="ObColorNeutralBackground1Hover">#F5F5F5</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Hover" Color="{ThemeResource ObColorNeutralBackground1Hover}" />
+            <Color x:Key="ObColorNeutralBackground1Pressed">#E0E0E0</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Pressed" Color="{ThemeResource ObColorNeutralBackground1Pressed}" />
+            <Color x:Key="ObColorNeutralBackground1Selected">#EBEBEB</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Selected" Color="{ThemeResource ObColorNeutralBackground1Selected}" />
+            <Color x:Key="ObColorNeutralBackground2">#FAFAFA</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground2" Color="{ThemeResource ObColorNeutralBackground2}" />
+            <Color x:Key="ObColorNeutralBackground3">#F5F5F5</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground3" Color="{ThemeResource ObColorNeutralBackground3}" />
+            <Color x:Key="ObColorNeutralBackground4">#F0F0F0</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground4" Color="{ThemeResource ObColorNeutralBackground4}" />
+            <Color x:Key="ObColorNeutralBackground5">#EBEBEB</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground5" Color="{ThemeResource ObColorNeutralBackground5}" />
+            <Color x:Key="ObColorNeutralBackground6">#E6E6E6</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground6" Color="{ThemeResource ObColorNeutralBackground6}" />
+            <Color x:Key="ObColorNeutralCardBackground">#FAFAFA</Color>
+            <SolidColorBrush x:Key="ObNeutralCardBackground" Color="{ThemeResource ObColorNeutralCardBackground}" />
+            <Color x:Key="ObColorNeutralCardBackgroundHover">#FFFFFF</Color>
+            <SolidColorBrush x:Key="ObNeutralCardBackgroundHover" Color="{ThemeResource ObColorNeutralCardBackgroundHover}" />
+            <Color x:Key="ObColorNeutralStrokeAccessible">#616161</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeAccessible" Color="{ThemeResource ObColorNeutralStrokeAccessible}" />
+            <Color x:Key="ObColorNeutralStroke1">#D1D1D1</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke1" Color="{ThemeResource ObColorNeutralStroke1}" />
+            <Color x:Key="ObColorNeutralStroke2">#E0E0E0</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke2" Color="{ThemeResource ObColorNeutralStroke2}" />
+            <Color x:Key="ObColorNeutralStroke3">#F0F0F0</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke3" Color="{ThemeResource ObColorNeutralStroke3}" />
+            <Color x:Key="ObColorNeutralStrokeSubtle">#E0E0E0</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeSubtle" Color="{ThemeResource ObColorNeutralStrokeSubtle}" />
+            <Color x:Key="ObColorNeutralStrokeDisabled">#E0E0E0</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeDisabled" Color="{ThemeResource ObColorNeutralStrokeDisabled}" />
+            <Color x:Key="ObColorBrandBackground">#94070A</Color>
+            <SolidColorBrush x:Key="ObBrandBackground" Color="{ThemeResource ObColorBrandBackground}" />
+            <Color x:Key="ObColorBrandBackgroundHover">#880000</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundHover" Color="{ThemeResource ObColorBrandBackgroundHover}" />
+            <Color x:Key="ObColorBrandBackgroundPressed">#560000</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundPressed" Color="{ThemeResource ObColorBrandBackgroundPressed}" />
+            <Color x:Key="ObColorBrandBackgroundSelected">#7B0000</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundSelected" Color="{ThemeResource ObColorBrandBackgroundSelected}" />
+            <Color x:Key="ObColorCompoundBrandBackground">#94070A</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackground" Color="{ThemeResource ObColorCompoundBrandBackground}" />
+            <Color x:Key="ObColorCompoundBrandBackgroundHover">#880000</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackgroundHover" Color="{ThemeResource ObColorCompoundBrandBackgroundHover}" />
+            <Color x:Key="ObColorCompoundBrandBackgroundPressed">#7B0000</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackgroundPressed" Color="{ThemeResource ObColorCompoundBrandBackgroundPressed}" />
+            <Color x:Key="ObColorBrandForeground1">#94070A</Color>
+            <SolidColorBrush x:Key="ObBrandForeground1" Color="{ThemeResource ObColorBrandForeground1}" />
+            <Color x:Key="ObColorBrandForeground2">#880000</Color>
+            <SolidColorBrush x:Key="ObBrandForeground2" Color="{ThemeResource ObColorBrandForeground2}" />
+            <Color x:Key="ObColorBrandForegroundLink">#880000</Color>
+            <SolidColorBrush x:Key="ObBrandForegroundLink" Color="{ThemeResource ObColorBrandForegroundLink}" />
+            <Color x:Key="ObColorBrandBackground2">#FFE7E1</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2" Color="{ThemeResource ObColorBrandBackground2}" />
+            <Color x:Key="ObColorBrandBackground2Hover">#FFD5CC</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2Hover" Color="{ThemeResource ObColorBrandBackground2Hover}" />
+            <Color x:Key="ObColorBrandBackground2Pressed">#FFAB9E</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2Pressed" Color="{ThemeResource ObColorBrandBackground2Pressed}" />
+            <Color x:Key="ObColorBrandStroke1">#94070A</Color>
+            <SolidColorBrush x:Key="ObBrandStroke1" Color="{ThemeResource ObColorBrandStroke1}" />
+            <Color x:Key="ObColorBrandStroke2">#FFC1B6</Color>
+            <SolidColorBrush x:Key="ObBrandStroke2" Color="{ThemeResource ObColorBrandStroke2}" />
+            <Color x:Key="ObColorBrandStroke2Contrast">#FFC1B6</Color>
+            <SolidColorBrush x:Key="ObBrandStroke2Contrast" Color="{ThemeResource ObColorBrandStroke2Contrast}" />
+            <Color x:Key="ObColorViewportBackground">#F5F6F8</Color>
+            <SolidColorBrush x:Key="ObViewportBackground" Color="{ThemeResource ObColorViewportBackground}" />
+            <Color x:Key="ObColorTableTop">#C3C9D1</Color>
+            <SolidColorBrush x:Key="ObTableTop" Color="{ThemeResource ObColorTableTop}" />
+            <Color x:Key="ObColorTableEdge">#A9B0BA</Color>
+            <SolidColorBrush x:Key="ObTableEdge" Color="{ThemeResource ObColorTableEdge}" />
+            <Color x:Key="ObColorTableHole">#7D8590</Color>
+            <SolidColorBrush x:Key="ObTableHole" Color="{ThemeResource ObColorTableHole}" />
+            <Color x:Key="ObColorMountAnodized">#2B2F36</Color>
+            <SolidColorBrush x:Key="ObMountAnodized" Color="{ThemeResource ObColorMountAnodized}" />
+            <Color x:Key="ObColorMountSteel">#9AA3AD</Color>
+            <SolidColorBrush x:Key="ObMountSteel" Color="{ThemeResource ObColorMountSteel}" />
+            <Color x:Key="ObColorMountBrass">#B08D4F</Color>
+            <SolidColorBrush x:Key="ObMountBrass" Color="{ThemeResource ObColorMountBrass}" />
+            <Color x:Key="ObColorGlassTint">#9FD4F0</Color>
+            <SolidColorBrush x:Key="ObGlassTint" Color="{ThemeResource ObColorGlassTint}" />
+            <Color x:Key="ObColorMirrorCoating">#C9D3DE</Color>
+            <SolidColorBrush x:Key="ObMirrorCoating" Color="{ThemeResource ObColorMirrorCoating}" />
+            <Color x:Key="ObColorScreenWhite">#FFFFFF</Color>
+            <SolidColorBrush x:Key="ObScreenWhite" Color="{ThemeResource ObColorScreenWhite}" />
+            <Color x:Key="ObColorSelectionOutline">#94070A</Color>
+            <SolidColorBrush x:Key="ObSelectionOutline" Color="{ThemeResource ObColorSelectionOutline}" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Dark">
+            <Color x:Key="ObColorNeutralForeground1">#FFFFFF</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground1" Color="{ThemeResource ObColorNeutralForeground1}" />
+            <Color x:Key="ObColorNeutralForeground2">#D6D6D6</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground2" Color="{ThemeResource ObColorNeutralForeground2}" />
+            <Color x:Key="ObColorNeutralForeground3">#ADADAD</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground3" Color="{ThemeResource ObColorNeutralForeground3}" />
+            <Color x:Key="ObColorNeutralForeground4">#999999</Color>
+            <SolidColorBrush x:Key="ObNeutralForeground4" Color="{ThemeResource ObColorNeutralForeground4}" />
+            <Color x:Key="ObColorNeutralForegroundDisabled">#5C5C5C</Color>
+            <SolidColorBrush x:Key="ObNeutralForegroundDisabled" Color="{ThemeResource ObColorNeutralForegroundDisabled}" />
+            <Color x:Key="ObColorNeutralBackground1">#292929</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1" Color="{ThemeResource ObColorNeutralBackground1}" />
+            <Color x:Key="ObColorNeutralBackground1Hover">#3D3D3D</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Hover" Color="{ThemeResource ObColorNeutralBackground1Hover}" />
+            <Color x:Key="ObColorNeutralBackground1Pressed">#1F1F1F</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Pressed" Color="{ThemeResource ObColorNeutralBackground1Pressed}" />
+            <Color x:Key="ObColorNeutralBackground1Selected">#383838</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground1Selected" Color="{ThemeResource ObColorNeutralBackground1Selected}" />
+            <Color x:Key="ObColorNeutralBackground2">#1F1F1F</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground2" Color="{ThemeResource ObColorNeutralBackground2}" />
+            <Color x:Key="ObColorNeutralBackground3">#141414</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground3" Color="{ThemeResource ObColorNeutralBackground3}" />
+            <Color x:Key="ObColorNeutralBackground4">#0A0A0A</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground4" Color="{ThemeResource ObColorNeutralBackground4}" />
+            <Color x:Key="ObColorNeutralBackground5">#000000</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground5" Color="{ThemeResource ObColorNeutralBackground5}" />
+            <Color x:Key="ObColorNeutralBackground6">#333333</Color>
+            <SolidColorBrush x:Key="ObNeutralBackground6" Color="{ThemeResource ObColorNeutralBackground6}" />
+            <Color x:Key="ObColorNeutralCardBackground">#333333</Color>
+            <SolidColorBrush x:Key="ObNeutralCardBackground" Color="{ThemeResource ObColorNeutralCardBackground}" />
+            <Color x:Key="ObColorNeutralCardBackgroundHover">#3D3D3D</Color>
+            <SolidColorBrush x:Key="ObNeutralCardBackgroundHover" Color="{ThemeResource ObColorNeutralCardBackgroundHover}" />
+            <Color x:Key="ObColorNeutralStrokeAccessible">#ADADAD</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeAccessible" Color="{ThemeResource ObColorNeutralStrokeAccessible}" />
+            <Color x:Key="ObColorNeutralStroke1">#666666</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke1" Color="{ThemeResource ObColorNeutralStroke1}" />
+            <Color x:Key="ObColorNeutralStroke2">#525252</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke2" Color="{ThemeResource ObColorNeutralStroke2}" />
+            <Color x:Key="ObColorNeutralStroke3">#3D3D3D</Color>
+            <SolidColorBrush x:Key="ObNeutralStroke3" Color="{ThemeResource ObColorNeutralStroke3}" />
+            <Color x:Key="ObColorNeutralStrokeSubtle">#0A0A0A</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeSubtle" Color="{ThemeResource ObColorNeutralStrokeSubtle}" />
+            <Color x:Key="ObColorNeutralStrokeDisabled">#424242</Color>
+            <SolidColorBrush x:Key="ObNeutralStrokeDisabled" Color="{ThemeResource ObColorNeutralStrokeDisabled}" />
+            <Color x:Key="ObColorBrandBackground">#880000</Color>
+            <SolidColorBrush x:Key="ObBrandBackground" Color="{ThemeResource ObColorBrandBackground}" />
+            <Color x:Key="ObColorBrandBackgroundHover">#94070A</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundHover" Color="{ThemeResource ObColorBrandBackgroundHover}" />
+            <Color x:Key="ObColorBrandBackgroundPressed">#560000</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundPressed" Color="{ThemeResource ObColorBrandBackgroundPressed}" />
+            <Color x:Key="ObColorBrandBackgroundSelected">#7B0000</Color>
+            <SolidColorBrush x:Key="ObBrandBackgroundSelected" Color="{ThemeResource ObColorBrandBackgroundSelected}" />
+            <Color x:Key="ObColorCompoundBrandBackground">#E86D60</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackground" Color="{ThemeResource ObColorCompoundBrandBackground}" />
+            <Color x:Key="ObColorCompoundBrandBackgroundHover">#F48072</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackgroundHover" Color="{ThemeResource ObColorCompoundBrandBackgroundHover}" />
+            <Color x:Key="ObColorCompoundBrandBackgroundPressed">#AD2E26</Color>
+            <SolidColorBrush x:Key="ObCompoundBrandBackgroundPressed" Color="{ThemeResource ObColorCompoundBrandBackgroundPressed}" />
+            <Color x:Key="ObColorBrandForeground1">#E86D60</Color>
+            <SolidColorBrush x:Key="ObBrandForeground1" Color="{ThemeResource ObColorBrandForeground1}" />
+            <Color x:Key="ObColorBrandForeground2">#F48072</Color>
+            <SolidColorBrush x:Key="ObBrandForeground2" Color="{ThemeResource ObColorBrandForeground2}" />
+            <Color x:Key="ObColorBrandForegroundLink">#E86D60</Color>
+            <SolidColorBrush x:Key="ObBrandForegroundLink" Color="{ThemeResource ObColorBrandForegroundLink}" />
+            <Color x:Key="ObColorBrandBackground2">#310000</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2" Color="{ThemeResource ObColorBrandBackground2}" />
+            <Color x:Key="ObColorBrandBackground2Hover">#560000</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2Hover" Color="{ThemeResource ObColorBrandBackground2Hover}" />
+            <Color x:Key="ObColorBrandBackground2Pressed">#200000</Color>
+            <SolidColorBrush x:Key="ObBrandBackground2Pressed" Color="{ThemeResource ObColorBrandBackground2Pressed}" />
+            <Color x:Key="ObColorBrandStroke1">#E86D60</Color>
+            <SolidColorBrush x:Key="ObBrandStroke1" Color="{ThemeResource ObColorBrandStroke1}" />
+            <Color x:Key="ObColorBrandStroke2">#690000</Color>
+            <SolidColorBrush x:Key="ObBrandStroke2" Color="{ThemeResource ObColorBrandStroke2}" />
+            <Color x:Key="ObColorBrandStroke2Contrast">#690000</Color>
+            <SolidColorBrush x:Key="ObBrandStroke2Contrast" Color="{ThemeResource ObColorBrandStroke2Contrast}" />
+            <Color x:Key="ObColorViewportBackground">#101214</Color>
+            <SolidColorBrush x:Key="ObViewportBackground" Color="{ThemeResource ObColorViewportBackground}" />
+            <Color x:Key="ObColorTableTop">#1B1E22</Color>
+            <SolidColorBrush x:Key="ObTableTop" Color="{ThemeResource ObColorTableTop}" />
+            <Color x:Key="ObColorTableEdge">#2A2E34</Color>
+            <SolidColorBrush x:Key="ObTableEdge" Color="{ThemeResource ObColorTableEdge}" />
+            <Color x:Key="ObColorTableHole">#0C0E10</Color>
+            <SolidColorBrush x:Key="ObTableHole" Color="{ThemeResource ObColorTableHole}" />
+            <Color x:Key="ObColorMountAnodized">#3D434B</Color>
+            <SolidColorBrush x:Key="ObMountAnodized" Color="{ThemeResource ObColorMountAnodized}" />
+            <Color x:Key="ObColorMountSteel">#7D8794</Color>
+            <SolidColorBrush x:Key="ObMountSteel" Color="{ThemeResource ObColorMountSteel}" />
+            <Color x:Key="ObColorMountBrass">#8F7240</Color>
+            <SolidColorBrush x:Key="ObMountBrass" Color="{ThemeResource ObColorMountBrass}" />
+            <Color x:Key="ObColorGlassTint">#7FC4EA</Color>
+            <SolidColorBrush x:Key="ObGlassTint" Color="{ThemeResource ObColorGlassTint}" />
+            <Color x:Key="ObColorMirrorCoating">#AAB6C4</Color>
+            <SolidColorBrush x:Key="ObMirrorCoating" Color="{ThemeResource ObColorMirrorCoating}" />
+            <Color x:Key="ObColorScreenWhite">#E8EAEE</Color>
+            <SolidColorBrush x:Key="ObScreenWhite" Color="{ThemeResource ObColorScreenWhite}" />
+            <Color x:Key="ObColorSelectionOutline">#E0565C</Color>
+            <SolidColorBrush x:Key="ObSelectionOutline" Color="{ThemeResource ObColorSelectionOutline}" />
+        </ResourceDictionary>
+
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- 与主题无关的全局 token -->
+    <x:Double x:Key="ObSpacingNone">0</x:Double>
+    <x:Double x:Key="ObSpacingXXS">2</x:Double>
+    <x:Double x:Key="ObSpacingXS">4</x:Double>
+    <x:Double x:Key="ObSpacingSNudge">6</x:Double>
+    <x:Double x:Key="ObSpacingS">8</x:Double>
+    <x:Double x:Key="ObSpacingMNudge">10</x:Double>
+    <x:Double x:Key="ObSpacingM">12</x:Double>
+    <x:Double x:Key="ObSpacingL">16</x:Double>
+    <x:Double x:Key="ObSpacingXL">20</x:Double>
+    <x:Double x:Key="ObSpacingXXL">24</x:Double>
+    <x:Double x:Key="ObSpacingXXXL">32</x:Double>
+    <x:Double x:Key="ObStrokeThin">1</x:Double>
+    <x:Double x:Key="ObStrokeThick">2</x:Double>
+    <x:Double x:Key="ObStrokeThicker">3</x:Double>
+    <x:Double x:Key="ObStrokeThickest">4</x:Double>
+    <x:Double x:Key="ObFontSizeBase100">10</x:Double>
+    <x:Double x:Key="ObFontSizeBase200">12</x:Double>
+    <x:Double x:Key="ObFontSizeBase300">14</x:Double>
+    <x:Double x:Key="ObFontSizeBase400">16</x:Double>
+    <x:Double x:Key="ObFontSizeBase500">20</x:Double>
+    <x:Double x:Key="ObFontSizeBase600">24</x:Double>
+    <x:Double x:Key="ObFontSizeHero700">28</x:Double>
+    <x:Double x:Key="ObFontSizeHero800">32</x:Double>
+    <x:Double x:Key="ObFontSizeHero900">40</x:Double>
+    <x:Double x:Key="ObFontSizeHero1000">68</x:Double>
+    <x:Double x:Key="ObLineHeightBase100">14</x:Double>
+    <x:Double x:Key="ObLineHeightBase200">16</x:Double>
+    <x:Double x:Key="ObLineHeightBase300">20</x:Double>
+    <x:Double x:Key="ObLineHeightBase400">22</x:Double>
+    <x:Double x:Key="ObLineHeightBase500">28</x:Double>
+    <x:Double x:Key="ObLineHeightBase600">32</x:Double>
+    <x:Double x:Key="ObLineHeightHero700">36</x:Double>
+    <x:Double x:Key="ObLineHeightHero800">40</x:Double>
+    <x:Double x:Key="ObLineHeightHero900">52</x:Double>
+    <x:Double x:Key="ObLineHeightHero1000">92</x:Double>
+    <x:Double x:Key="ObFontWeightRegular">400</x:Double>
+    <x:Double x:Key="ObFontWeightMedium">500</x:Double>
+    <x:Double x:Key="ObFontWeightSemibold">600</x:Double>
+    <x:Double x:Key="ObFontWeightBold">700</x:Double>
+    <x:Double x:Key="ObDurationUltraFast">50</x:Double>
+    <x:Double x:Key="ObDurationFaster">100</x:Double>
+    <x:Double x:Key="ObDurationFast">150</x:Double>
+    <x:Double x:Key="ObDurationNormal">200</x:Double>
+    <x:Double x:Key="ObDurationGentle">250</x:Double>
+    <x:Double x:Key="ObDurationSlow">300</x:Double>
+    <x:Double x:Key="ObDurationSlower">400</x:Double>
+    <x:Double x:Key="ObDurationUltraSlow">500</x:Double>
+    <x:Double x:Key="ObRadiusNone">0</x:Double>
+    <x:Double x:Key="ObRadiusSmall">2</x:Double>
+    <x:Double x:Key="ObRadiusMedium">4</x:Double>
+    <x:Double x:Key="ObRadiusLarge">6</x:Double>
+    <x:Double x:Key="ObRadiusXLarge">8</x:Double>
+    <x:Double x:Key="ObRadius2XLarge">12</x:Double>
+    <x:Double x:Key="ObRadius3XLarge">16</x:Double>
+    <x:Double x:Key="ObRadius4XLarge">24</x:Double>
+    <x:Double x:Key="ObRadius5XLarge">32</x:Double>
+    <x:Double x:Key="ObRadius6XLarge">40</x:Double>
+    <x:Double x:Key="ObRadiusCircular">10000</x:Double>
+
+</ResourceDictionary>

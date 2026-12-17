@@ -1,0 +1,142 @@
+# 光学平台 · 光路仿真（WinUI 3 原生版）
+
+3D 光具座仿真：在虚拟光学平台上摆放元件、实时光线追迹、查看理想成像。
+本工程是现有网站 `D:\光学\optical-bench` 的 **WinUI 3 (C#) 原生重写**，只覆盖主平台（不含 SIM 重构面板与结构光演示平台）。
+
+- 界面遵循 [Fluent 2](docs/设计规范.md) 设计规范 + 北大红品牌色，浅/深主题跟随系统
+- 结构件使用 **Thorlabs 官方 STEP 模型**（与网站 `assets/thorlabs/` 同源，47 个模型）
+- 存档 JSON 与网站**双向兼容**（旧存档可直接读入）
+
+---
+
+## 功能
+
+- **光束渲染（默认）**：由光线束包络生成半透明锥台管（会聚处收成一点、分束/滤光后逐段变暗、白光色散自然分色）；「光线」可作为叠加层切换
+- **元件库**：激光 / 平行光 / 点光源 / 薄透镜（可加柱面）/ 平面镜 / 三棱镜 / 光阑 / 光屏 / 分束镜（板·立方）/ 偏振片 / 滤光片 / 二向色镜 / 荧光样品 / 挡光板 / 结构光栅
+- **物理**：逐条光线追迹（反射 / 折射 / 全反射 / 遮挡 / 分束）+ 强度链 + 线性偏振平行输运；高斯成像链读数；光屏取景窗
+- **真实装配**：接杆 + PH 接杆支架 + BE1/M 底座转接件 + CF125C/M 叉式压块（含独立螺丝）；**接杆在支架内滑动调高度**；换接杆/支架/底座/元件尺寸自动联动高度；预设与旧存档自动对齐共同光轴
+- **压块交互**：点螺丝 → 旋转上升淡出（卸下）；点压块 → 「固定」→ 转到最近 25 mm 孔位并拧入；固定后拖动 XY 自动重新对齐孔位
+- **交互**：浮动控制条（六自由度步进，Shift 精调、长按连续）、拖拽（25 mm 吸附 / Shift 锁轴 / 台面边界钳制）、键盘微调、Esc 取消、Delete 删除
+- **视角**：抓着场景转（左键空白旋转 / 右键·中键平移 / 滚轮以光标为中心缩放）+ 等轴测/俯视/正视/侧视/适应按钮 + 双击适应 + Ctrl+方向键 15° 步进
+- **预设**：成像 / 望远 / 色散 / 偏振 / 显微（宽场荧光）；**存档/读档**与网站 JSON 互通
+- **主题**：跟随系统 / 浅色 / 深色，切换即时生效
+
+---
+
+## 快速开始
+
+```powershell
+# 构建
+& "$env:USERPROFILE\.dotnet\dotnet.exe" build OpticalBench.slnx -c Debug
+
+# 运行（Unpackaged，直接起 exe）
+Start-Process "src\OpticalBench.App\bin\Debug\net10.0-windows10.0.26100.0\win-x64\OpticalBench.App.exe"
+
+# 发布免安装便携版（self-contained，无需 .NET 运行时与 Windows App SDK 框架包）
+powershell -ExecutionPolicy Bypass -File tools\publish.ps1
+#   加 -Zip 打包 zip；加 -CreateShortcut 建桌面快捷方式
+```
+
+> 本机 .NET SDK 10 装在 `%USERPROFILE%\.dotnet`（系统 PATH 里的 `dotnet` 只有运行时）。
+> Windows App SDK 自包含已写在 `OpticalBench.App.csproj`（仅 Release）——不能作为命令行全局属性传，
+> 否则会被引用的类库 `OpticalBench.Render` 继承而报错。
+
+---
+
+## 目录结构
+
+```
+OpticalBench.slnx
+├─ src/
+│  ├─ OpticalBench.Core/            纯 CPU，无 UI 依赖（net10.0）
+│  │  ├─ Model/                     元件模型、参数包、参数 schema、位姿基向量
+│  │  ├─ Tracing/                   几何光线追迹引擎（队列 + 分束 + 强度链 + 偏振）
+│  │  ├─ Geometry/                  元件与结构件网格、场景几何构建
+│  │  ├─ Catalog/                   Thorlabs 型号库、BOM、官方模型加载器
+│  │  ├─ Patterns/                  荧光样品图案与结构光栅贴图
+│  │  ├─ Presets/                   5 个预设（presets.json + PresetLibrary）
+│  │  ├─ Serialization/             存档 JSON 读写（与网站兼容）
+│  │  ├─ Render/                    渲染输入契约（MeshPart / RaySegment / RenderScene / CameraState）
+│  │  ├─ Theme/                     3D 场景配色（由 token 生成器产出）
+│  │  └─ Assets/Thorlabs/           官方模型包（models.json + models.bin，嵌入资源）
+│  ├─ OpticalBench.Render/          D3D11 渲染层（Vortice + SwapChainPanel 宿主 + 离屏渲染）
+│  └─ OpticalBench.App/             WinUI 3 界面（XAML + 视图模型 + 主题资源）
+├─ tests/OpticalBench.Core.Tests/   xUnit：模型 / 存档 / 预设 / 物理引擎
+├─ tools/
+│  ├─ build_tokens.py               设计 token 单一可信源 → tokens.json / Tokens.g.xaml / ScenePalette.g.cs
+│  ├─ make_icon.py                  应用图标生成
+│  └─ publish.ps1                   便携版发布
+└─ docs/
+   ├─ 设计规范.md                    界面规范（来源、token、组件、无障碍）
+   ├─ 网站功能与数据契约.md          网站行为与数据契约（快照，第 8 节已过时）
+   ├─ 网站变更与勘误_20261217.md     网站变更、勘误与口径裁决
+   └─ tokens.json                   机器可读 token
+```
+
+---
+
+## 核心 API 速览
+
+```csharp
+// 场景与预设
+var scene = PresetLibrary.Load("preset-scope");        // 5 个预设：成像/望远/色散/偏振/显微
+var json  = SceneJson.Save(scene);                     // 与网站格式一致
+var back  = SceneJson.Load(json);                      // 保留 schema 未声明字段（如激光 numRays）
+
+// 追迹
+var patterns = PatternBinder.Build(scene);             // 荧光图案 / 光栅贴图
+var trace = RayTracer.Trace(scene, new TraceOptions { MaxSegments = 48, Patterns = patterns });
+// trace.Rays / ScreenHits / Blocked / ElemHits / RayIntensities
+
+// 几何 → 渲染
+var render = SceneGeometry.Build(scene, new GeometryOptions {
+    SelectedId = id, IsDark = isDark, HitSides = trace.ElemHits });
+SceneGeometry.AppendRays(render, trace.Rays);
+
+// 渲染
+host.SetScene(render, camera);                          // RendererHost（SwapChainPanel）
+host.IsDark = isDark; host.Invalidate();
+var hit = renderer.Pick(render, camera, ndcX, ndcY);   // 拾取元件 id
+```
+
+---
+
+## 验证
+
+```powershell
+# 单元测试（模型 / 存档 / 预设 / 物理引擎）
+& "$env:USERPROFILE\.dotnet\dotnet.exe" test tests\OpticalBench.Core.Tests\OpticalBench.Core.Tests.csproj -c Debug
+
+# 设计 token 与对比度（42 项 WCAG 2.2 AA 校验，任一不达标退出码 1）
+python tools\build_tokens.py --check
+
+# 界面与交互（WinApp CLI，UIA 截图 / 控件树 / 操作）
+& "$env:USERPROFILE\tools\winappcli\winapp.exe" ui screenshot -a <pid> -o shot.png
+& "$env:USERPROFILE\tools\winappcli\winapp.exe" ui inspect  -a <pid>
+```
+
+物理引擎测试移植自网站 `tests/optics.test.mjs` 的编号 1–22（SIM 重构相关用例 23–24 等不在本次范围）。
+
+---
+
+## 与网站的关系
+
+| 项目 | 说明 |
+|---|---|
+| 物理口径 | 逐条移植 `js/optics.js`（队列+分束、强度链、偏振平行输运、棱镜 Cauchy 色散、二向色 tanh、荧光各向同性发射、结构光栅条纹/六角、高斯成像链），测试数值与网站基线一致 |
+| 结构件 | 复用网站 `assets/thorlabs/` 官方 STEP 模型包；型号库按网站 2026-12-17 提交后的 `catalog.js`（TR 接杆、CP33、KM100/KM200、PB1/DT12XY/RP005） |
+| 存档 | JSON 字段名与网站一致；未声明字段按标量原样保留 |
+| 不移植 | SIM 重构面板、`sim-demo.html`、`js/sim*.js`（非线性 / 3I / OS-SIM / 轴向 z / 光子噪声） |
+| 显微预设 | 按**宽场**交付（结构光栅 `depth=0`，元件保留，可自行调回 1 看莫尔条纹） |
+
+---
+
+## 已知限制
+
+- 几何光学仿真：薄透镜为理想相位面模型，不含像差、衍射与波动光学
+- 立方分束镜只在对角分束面分裂光线，忽略立方玻璃入/出射面的折射平移
+- 偏振为标量近似（平行输运 + 马吕斯定律），不含菲涅耳 s/p 分束比差异
+- 3D 视口的光屏不绘制光斑，光斑在「光屏取景窗」中查看
+- 等轴测机位下压块会挡住螺丝（官方模型几何固有），要点螺丝需切到俯视或 yaw≈135
+- 荧光样品改 `emWL` 后的颜色跟随与光源波长走同一条代码路径，但未单独做 UI 实测
+- 结构件在深色主题下比网站略亮（保留了边缘光以读出倒角/螺纹细节）
