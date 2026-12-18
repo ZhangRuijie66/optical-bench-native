@@ -230,7 +230,8 @@ public sealed partial class MainPage
             "Expand-Archive -Path $zip -DestinationPath $dir -Force",
             "Start-Process -FilePath (Join-Path $dir 'OpticalBench.App.exe')",
         });
-        File.WriteAllText(script, body);
+        // powershell.exe（5.1）对无 BOM 的 UTF-8 会按 ANSI 解码 → 中文路径乱码；必须带 BOM。
+        File.WriteAllText(script, body, new System.Text.UTF8Encoding(true));
 
         Process.Start(new ProcessStartInfo("powershell.exe",
             $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"")
