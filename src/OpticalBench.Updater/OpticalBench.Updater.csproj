@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>OpticalBench.Updater</RootNamespace>
+    <AssemblyName>OpticalBench.Updater</AssemblyName>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <Version>1.0.1</Version>
+
+    <!--
+      更新器发布形态：self-contained + 单文件。
+      App 在替换安装目录前会先把 Updater 自己复制到临时目录再执行（它所在的安装目录马上会被覆盖），
+      所以必须是一个可以直接拷走的单 exe（OpticalBench.Updater.exe），不依赖安装目录里的其它文件、也不依赖预装 .NET。
+      单文件解包到 %TEMP% 的 .net 目录需要 IncludeNativeLibrariesForSelfExtract。
+    -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpticalBench.Core\OpticalBench.Core.csproj" />
+  </ItemGroup>
+
+</Project>

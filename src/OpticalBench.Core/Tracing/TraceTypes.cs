@@ -27,6 +27,12 @@ public sealed class TraceOptions
 
     /// <summary>是否统计 ElemHits（关闭时 ElemHits 为空字典）。</summary>
     public bool CollectElementHits = true;
+
+    /// <summary>
+    /// 主循环最多出队的路径条数（原 PathGuard 常量 4000 的默认值）。
+    /// 队列非空而达到该上限时，TraceResult.Truncated = true、DroppedPaths = 队列剩余条数。
+    /// </summary>
+    public int MaxPaths = 4000;
 }
 
 /// <summary>光屏上的一次命中。Intensity / WavelengthNm 为双精度物理量，Uv 为光屏局部坐标（mm）。</summary>
@@ -60,6 +66,16 @@ public sealed class TraceResult
     /// 与 <see cref="Rays"/> 独立：仅用于体积渲染，不改变任何原有输出语义。
     /// </summary>
     public IReadOnlyList<Beam> Beams { get; init; } = Array.Empty<Beam>();
+
+    /// <summary>
+    /// 主循环是否因达到 <see cref="TraceOptions.MaxPaths"/> 上限而提前退出（队列里还有没追的路径）。
+    /// 默认 false 表示队列跑空、正常完成。为 true 时 <see cref="DroppedPaths"/> 给出被丢弃的路径条数，
+    /// 界面必须据此提示「结果被截断」，不能静默展示。
+    /// </summary>
+    public bool Truncated { get; init; }
+
+    /// <summary>因达到上限而留在队列里未追迹的路径条数（正常完成时为 0）。</summary>
+    public int DroppedPaths { get; init; }
 }
 
 /// <summary>理想高斯成像链里一片透镜的结果。S/Sp 为物距/像距（沿光源光轴），M 为放大率，Sp &gt; 0 为实像。</summary>
@@ -129,17 +145,45 @@ internal static class OpticalResponse
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// 二向色镜反射率。transition ≠ 0 时与原公式逐位一致（s = ½(1 − tanh((wl − cutoff)/transition))）。
+    /// 守卫：transition ≈ 0（|t| &lt; 1e-12）退化为硬边（tanh(±∞) 的极限：wl ≥ cutoff → rLong，否则 rShort）；
+    /// rShort/rLong 钳到 [0,1]；任何非有限输入（NaN/Inf）返回有限值，绝不把 NaN 传下去。
+    /// </summary>
     public static double Dichroic(double cutoff, double transition, double rShort, double rLong, double wl)
     {
+        if (!double.IsFinite(rShort)) rShort = rShort > 0 ? 1.0 : 0.0;
+        if (!double.IsFinite(rLong)) rLong = rLong > 0 ? 1.0 : 0.0;
+        rShort = Math.Clamp(rShort, 0.0, 1.0);
+        rLong = Math.Clamp(rLong, 0.0, 1.0);
+
+        if (!double.IsFinite(cutoff) || !double.IsFinite(wl) || !double.IsFinite(transition))
+        {
+            // 输入非有限：给一个确定的有限反射率（不产生 NaN，也不让余弦/长波侧的份额散漂）
+            return rLong;
+        }
+        if (Math.Abs(transition) < 1e-12)
+        {
+            // 硬边：tanh(x/t) 在 t→0+ 的阶跃极限
+            return wl >= cutoff ? rLong : rShort;
+        }
         double s = 0.5 * (1 - Math.Tanh((wl - cutoff) / transition));
-        return rLong + (rShort - rLong) * s;
+        return Math.Clamp(rLong + (rShort - rLong) * s, 0.0, 1.0);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// 结构光栅透射率。period ≤ 0 或非有限时退化为平均值（cos 项按 0 计：stripes → 1 − m + m·½，hex → 1 − m）。
+    /// 其余情况与原公式逐位一致（hex 结果钳到 [0,1]）。
+    /// </summary>
     public static double Grating(double period, double depth, double phi, bool hex, double u, double v)
     {
         double m = Math.Min(1, Math.Max(0, depth));
+        if (!double.IsFinite(m)) m = 0;
+        if (!double.IsFinite(period) || period <= 0 || !double.IsFinite(phi) || !double.IsFinite(u) || !double.IsFinite(v))
+        {
+            // 退化：cos 项取平均 0 → stripes 1−m + m·½，hex 1−m
+            return hex ? Math.Clamp(1 - m, 0.0, 1.0) : Math.Clamp(1 - m + m * 0.5, 0.0, 1.0);
+        }
         if (hex)
         {
             double sum = 0;
@@ -244,7 +288,9 @@ internal sealed class PreparedElement
                 if (el.Type == ElementType.Dichroic)
                 {
                     p.DcCutoff = el.GetDouble("cutoff", 505);
-                    p.DcTransition = el.GetDouble("transition", 10);
+                    double rawTransition = el.GetDouble("transition", 10);
+                    // 非有限（NaN/Inf）回退 schema 默认 10 nm；负的过渡宽度按硬边处理（见 OpticalResponse.Dichroic）
+                    p.DcTransition = double.IsFinite(rawTransition) ? rawTransition : 10;
                     p.DcRShort = el.GetDouble("Rshort", 0.98);
                     p.DcRLong = el.GetDouble("Rlong", 0.04);
                 }
@@ -262,7 +308,7 @@ internal sealed class PreparedElement
                 p.FlExWl = el.GetDouble("exWL", 450);
                 p.FlExBw = el.GetDouble("exBW", 40);
                 p.FlEmWl = el.GetDouble("emWL", 550);
-                p.FlQy = el.GetDouble("QY", 0.6);
+                p.FlQy = Math.Clamp(el.GetDouble("QY", 0.6), 0.0, 1.0); // 量子产率钳 [0,1]：QY=5 不得放大能量
                 p.FlFanRad = VecMath.Rad(el.GetDouble("fan", 10));
                 p.FlNumRays = el.GetDouble("numRays", 5);
                 p.FlEmitMode = el.GetString("emitMode", "cross");
@@ -307,7 +353,9 @@ internal sealed class PreparedElement
                 p.HalfH = el.GetDouble("height", 80) / 2;
                 if (el.Type == ElementType.Grating)
                 {
-                    p.GratingL = el.GetDouble("period", 3);
+                    double rawPeriod = el.GetDouble("period", 3);
+                    // 非有限（NaN/Inf）回退 schema 默认 3 mm；≤0 的周期在 OpticalResponse.Grating 里退化为平均值
+                    p.GratingL = double.IsFinite(rawPeriod) ? rawPeriod : 3;
                     p.GratingM = Math.Min(1, Math.Max(0, el.GetDouble("depth", 1)));
                     p.GratingPhi = VecMath.Rad(el.GetDouble("phase", 0));
                     p.GratingHex = el.GetString("pattern", string.Empty) == "hex";

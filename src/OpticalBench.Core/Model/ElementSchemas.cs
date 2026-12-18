@@ -203,7 +203,7 @@ public static class ElementSchemas
 
         yield return Make(ElementType.Grating, "结构光栅",
         [
-            N("period", "周期 Λ", "mm", 3),
+            N("period", "周期 Λ", "mm", 3, 0.001),        // 必须 > 0（period=0 会让 gratingT 除零 → NaN）
             N("depth", "调制深度", "", 1, 0, 1),          // 引擎钳制 [0,1]
             N("phase", "相位", "°", 0),
             N("width", "宽", "mm", 40),
@@ -240,7 +240,7 @@ public static class ElementSchemas
             N("cutoff", "截止波长", "nm", 505),
             N("Rshort", "短波反射率", "", 0.98),
             N("Rlong", "长波反射率", "", 0.04),
-            N("transition", "过渡宽度", "nm", 10),
+            N("transition", "过渡宽度", "nm", 10, 0),     // ≥ 0；0 = 硬边
             S("shape", "形态", "plate", ShapeKeys),
             N("diameter", "板径", "mm", 50.8),
             N("size", "立方边长", "mm", 25.4),            // defaultsFor 未定义
@@ -251,7 +251,7 @@ public static class ElementSchemas
             N("exWL", "激发波长", "nm", 450),
             N("exBW", "激发带宽", "nm", 40),
             N("emWL", "发射波长", "nm", 550),
-            N("QY", "量子产率", "", 0.6),
+            N("QY", "量子产率", "", 0.6, 0, 1),
             N("fan", "发射张角", "°", 10),
             N("numRays", "每向光线数", "", 5, 2, 400),
             S("emitMode", "发射扇面", "cross", FanKeys),

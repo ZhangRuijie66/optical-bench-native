@@ -30,20 +30,42 @@ if (-not $dotnet) { throw '找不到 dotnet SDK，请先安装 .NET SDK 10。' }
 
 $root = Split-Path -Parent $PSScriptRoot
 $proj = Join-Path $root 'src\OpticalBench.App\OpticalBench.App.csproj'
+$updaterProj = Join-Path $root 'src\OpticalBench.Updater\OpticalBench.Updater.csproj'
 $out = Join-Path $root 'publish\OpticalBench'
+$updaterOut = Join-Path $root 'publish\OpticalBench.Updater'
 
 Write-Host "==> 发布 $Configuration / $Runtime -> $out"
+# 注意：不要传 -p:PublishReadyToRun=false —— 命令行全局属性会覆盖 csproj 里 Release 的 PublishReadyToRun=True，
+# 导致发布包实际没有 R2R。让 csproj 的设置生效。
 & $dotnet publish $proj `
     -c $Configuration `
     -r $Runtime `
     --self-contained true `
     -p:PublishTrimmed=false `
-    -p:PublishReadyToRun=false `
     -o $out
 if ($LASTEXITCODE -ne 0) { throw "发布失败（退出码 $LASTEXITCODE）" }
 
 $exe = Join-Path $out 'OpticalBench.App.exe'
 if (-not (Test-Path $exe)) { throw "未生成 $exe" }
+
+# 自动更新器：控制台自包含，发布产物拷进 App 发布目录根（与 OpticalBench.App.exe 同级，文件名 OpticalBench.Updater.exe）
+Write-Host "==> 发布更新器 $Configuration / $Runtime -> $updaterOut"
+if (Test-Path $updaterOut) { Remove-Item -Recurse -Force $updaterOut }
+& $dotnet publish $updaterProj `
+    -c $Configuration `
+    -r $Runtime `
+    --self-contained true `
+    -p:PublishTrimmed=false `
+    -o $updaterOut
+if ($LASTEXITCODE -ne 0) { throw "更新器发布失败（退出码 $LASTEXITCODE）" }
+
+$updaterSrc = Join-Path $updaterOut 'OpticalBench.Updater.exe'
+if (-not (Test-Path $updaterSrc)) { throw "未生成 $updaterSrc" }
+# 更新器是单文件（见 OpticalBench.Updater.csproj 的 PublishSingleFile），只拷这一个 exe 到 App 发布目录根。
+Copy-Item -Path $updaterSrc -Destination (Join-Path $out 'OpticalBench.Updater.exe') -Force
+$updaterDst = Join-Path $out 'OpticalBench.Updater.exe'
+if (-not (Test-Path $updaterDst)) { throw "更新器未进入发布目录：$updaterDst" }
+Write-Host "==> 已放入更新器：$updaterDst"
 
 $size = (Get-ChildItem -Recurse -File $out | Measure-Object Length -Sum)
 Write-Host ("==> 完成：{0} 个文件，{1:N1} MB" -f $size.Count, ($size.Sum / 1MB))

@@ -46,7 +46,12 @@ public static class SceneGeometry
 {
     private const float RayIntensityCutoff = 1e-3f;
 
-    public static RenderScene Build(Scene scene, GeometryOptions options)
+    /// <summary>
+    /// 构建渲染数据。<paramref name="cache"/> 为可选的几何 memo 缓存：传入后未变实体复用同一批
+    /// 网格数组实例，渲染层按引用命中的 GPU 网格缓存不会被全量失效；不传时行为与旧版完全一致。
+    /// 场景整体替换时应丢弃该缓存对象（或调用 <see cref="GeometryCache.Clear"/>）。
+    /// </summary>
+    public static RenderScene Build(Scene scene, GeometryOptions options, GeometryCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(scene);
         options ??= new GeometryOptions();
@@ -79,7 +84,9 @@ public static class SceneGeometry
                 partHits.Plus + partHits.Minus > 0)
                 back = partHits.Plus >= partHits.Minus ? 1 : -1;
 
-            var meshes = PartMeshes.Build(scene, resolved, part, options.IsDark, back);
+            var meshes = Cached(cache, "P|" + part.Id,
+                () => GeometrySignature.Part(scene, resolved, part, options.IsDark, back),
+                () => PartMeshes.Build(scene, resolved, part, options.IsDark, back));
             result.Meshes.AddRange(meshes);
             if (options.SelectedId is not null &&
                 string.Equals(part.Id, options.SelectedId, StringComparison.Ordinal))
@@ -108,7 +115,9 @@ public static class SceneGeometry
                 posed.Roll = state.Roll;
                 posed.FaceBase = state.FaceBase;
                 int back = ResolveBackSide(posed, options, resolved.TraceScene);
-                bodies = ElementMeshes.Build(posed, options.IsDark, back, texture);
+                bodies = Cached(cache, "E|" + el.Id,
+                    () => GeometrySignature.Element(posed, state, options.IsDark, back, texture),
+                    () => ElementMeshes.Build(posed, options.IsDark, back, texture));
             }
             else
             {
@@ -118,7 +127,9 @@ public static class SceneGeometry
                 clone.Yaw = 0;
                 clone.Pitch = -90;
                 clone.Roll = 0;
-                bodies = PartMeshes.RestOnTable(ElementMeshes.Build(clone, options.IsDark, 1, texture));
+                bodies = Cached(cache, "E|" + el.Id,
+                    () => GeometrySignature.Element(clone, state, options.IsDark, 1, texture),
+                    () => PartMeshes.RestOnTable(ElementMeshes.Build(clone, options.IsDark, 1, texture)));
             }
 
             result.Meshes.AddRange(bodies);
@@ -145,18 +156,36 @@ public static class SceneGeometry
         // 按 Beam.IsEmission 过滤（入射光 / 出射光开关与光线共用同一组开关）。
         if (options.ShowBeams && options.Beams is { Count: > 0 })
         {
-            var visibleBeams = new List<Beam>(options.Beams.Count);
-            foreach (var beam in options.Beams)
+            // 逐条光束缓存：Key + 截面序列 + 主题 + 台面规格不变就复用同一批数组。
+            // 按 BeamMeshes.Build 的原口径逐条调用，输出顺序与一次性构建完全相同。
+            for (int i = 0; i < options.Beams.Count; i++)
             {
+                var beam = options.Beams[i];
                 if (beam is null) continue;
                 if (beam.IsEmission ? options.ShowEmissionRays : options.ShowIncidentRays)
-                    visibleBeams.Add(beam);
+                {
+                    var meshes = Cached(cache, "B|" + beam.Key + "|" + i,
+                        () => GeometrySignature.Beam(beam, options.IsDark, scene.Table),
+                        () => BeamMeshes.Build([beam], options.IsDark, scene.Table));
+                    result.Meshes.AddRange(meshes);
+                }
             }
-            if (visibleBeams.Count > 0)
-                result.Meshes.AddRange(BeamMeshes.Build(visibleBeams, options.IsDark, scene.Table));
         }
 
         return result;
+    }
+
+    /// <summary>不传缓存时直接构建；传缓存时签名命中则复用上一次的数组实例。</summary>
+    private static IReadOnlyList<MeshPart> Cached(GeometryCache? cache, string key, Func<string> signature,
+        Func<IReadOnlyList<MeshPart>> build)
+    {
+        if (cache is null) return build();
+        var sig = signature();
+        var hit = cache.Get(key, sig);
+        if (hit is not null) return hit;
+        var meshes = build();
+        cache.Put(key, sig, meshes);
+        return meshes;
     }
 
     /// <summary>把追迹折线拆成线段；强度 &lt; 1e-3 的段丢弃。</summary>

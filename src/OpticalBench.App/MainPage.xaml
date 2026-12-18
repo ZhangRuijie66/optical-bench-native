@@ -63,7 +63,7 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal"
                             Spacing="{StaticResource ObSpacingXS}" VerticalAlignment="Center"
-                            Margin="{StaticResource ObPadMNudge}">
+                            Margin="{StaticResource ObPadLeftMNudge}">
                     <Button x:Name="PortalButton" Content="门户" Style="{StaticResource ObToolButton}"
                             ToolTipService.ToolTip="返回项目门户（先自动保存当前项目）" Click="PortalButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />

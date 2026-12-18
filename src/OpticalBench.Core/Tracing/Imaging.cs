@@ -51,38 +51,69 @@ public static class Imaging
         double objZ = collimated ? double.PositiveInfinity : 0.0;
         bool hasObjOff = !collimated; // 非平行光时物点在轴上，objOff = [0, 0]（JS 中数组恒为 truthy）
         double objOffU = 0, objOffV = 0;
+        // 让「物在无穷远 / 上一片给的像在无穷远」时，下一片透镜走同一分支（s = +∞ → sp = f, m = 0）。
+        bool objAtInfinity = collimated;
 
         var output = new List<LensImaging>(lenses.Count);
         foreach (var (e, z) in lenses)
         {
             double f = e.GetDouble("f", 100);
-            double s = double.IsPositiveInfinity(objZ) ? double.PositiveInfinity : z - objZ; // 物距（沿轴）
-            double sp, m;
-            if (Math.Abs(s) < 1e-9)
+            if (!double.IsFinite(f)) f = 100; // 非有限焦距回退默认 100 mm
+            double s = objAtInfinity ? double.PositiveInfinity : z - objZ; // 物距（沿轴）
+            double sp, m, imageZ;
+            bool real;
+            if (double.IsNaN(s))
+            {
+                // s 非有限（NaN）：已有分支都不认 → 按「无像」处理，不给后续透镜留 NaN
+                sp = double.PositiveInfinity;
+                m = 0;
+                imageZ = z;
+                real = false;
+            }
+            else if (Math.Abs(s) < 1e-9)
             {
                 sp = 0;
                 m = 1;
+                imageZ = z + sp;
+                real = sp > 0;
             }
             else if (double.IsPositiveInfinity(s))
             {
                 sp = f;
                 m = 0;
+                imageZ = z + sp;
+                real = sp > 0;
+            }
+            else if (Math.Abs(s - f) < 1e-9)
+            {
+                // 物距恰等于焦距：s − f = 0 会除零 → 平行出射，像在无穷远。不除零：sp = +∞、m = 0。
+                // ImagePos 取有限值（透镜自身位置）、Real = false；下一片透镜按物在无穷远（s = +∞，sp = f、m = 0）接续。
+                sp = double.PositiveInfinity;
+                m = 0;
+                imageZ = z; // 有限占位，等价于 ImagePos = 透镜自身位置
+                real = false;
             }
             else
             {
                 sp = f * s / (s - f);
                 m = -sp / s;
+                imageZ = z + sp;
+                real = sp > 0;
             }
-            objZ = z + sp; // 像作为下一片透镜的物
+
             if (hasObjOff)
             {
                 objOffU *= m;
                 objOffV *= m;
             }
 
-            Vec3d imagePos = origin + axis * objZ;
+            Vec3d imagePos = origin + axis * imageZ;
             if (hasObjOff) imagePos = imagePos + (b.U * objOffU + b.V * objOffV);
-            output.Add(new LensImaging(e.Id, s, sp, m, sp > 0, imagePos.ToVector3()));
+            output.Add(new LensImaging(e.Id, s, sp, m, real, imagePos.ToVector3()));
+
+            // 像作为下一片透镜的物：无穷远像（sp = +∞）用标志传给下一轮，而不是拿 +∞ 做 z − objZ 的减法
+            objAtInfinity = double.IsPositiveInfinity(sp);
+            objZ = imageZ;
         }
         return output;
     }

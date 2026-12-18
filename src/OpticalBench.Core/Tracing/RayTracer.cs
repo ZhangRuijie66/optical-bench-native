@@ -15,7 +15,6 @@ namespace OpticalBench.Core.Tracing;
 public static class RayTracer
 {
     private const double WeakIntensity = 1e-3;   // 弱光截断：I < 1e-3 记入 blocked 并结束该光线
-    private const int PathGuard = 4000;          // 主循环 guard 次数
     private const double EmitPreviewLength = 2000; // EmitRays 输出的示意折线长度（mm）
 
     private static readonly SceneColor DefaultSourceColor = SceneColor.FromHex("#ff3b30");
@@ -392,13 +391,19 @@ public static class RayTracer
                 }
             }
 
-            // 2) 队列主循环：先进先出（分束/发射的子光线排在已入队光线之后），guard 上限 4000 条路径
-            int guard = 0;
-            while (_queue.Count > 0 && guard++ < PathGuard)
+            // 2) 队列主循环：先进先出（分束/发射的子光线排在已入队光线之后），最多出队 _opt.MaxPaths 条路径。
+            //    退出时若队列非空，说明撞上了上限：Truncated = true，DroppedPaths = 尚未追迹的队列条数。
+            int maxPaths = Math.Max(0, _opt.MaxPaths);
+            int processed = 0;
+            while (_queue.Count > 0 && processed < maxPaths)
             {
                 RayTask task = _queue.Dequeue();
                 TracePath(task);
+                processed++;
             }
+            bool truncated = _queue.Count > 0;
+            int droppedPaths = _queue.Count;
+            _queue.Clear();
 
             // 3) 汇总输出
             var screenOut = new Dictionary<string, IReadOnlyList<ScreenHit>>(_screenHits.Count, StringComparer.Ordinal);
@@ -424,6 +429,8 @@ public static class RayTracer
                 ElemHits = elemOut,
                 RayIntensities = _intensities,
                 Beams = beams,
+                Truncated = truncated,
+                DroppedPaths = droppedPaths,
             };
         }
 

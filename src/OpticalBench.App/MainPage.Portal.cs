@@ -77,7 +77,9 @@ public sealed partial class MainPage
         };
         var meta = new TextBlock
         {
-            Text = $"{info.ElementCount} 个光学件 · {info.PartCount} 个零件 · 底板 {info.TableSizeX:0}×{info.TableSizeY:0} mm · 修改于 {info.ModifiedText}",
+            Text = info.IsCorrupt
+                ? "文件损坏：主文件与备份都无法读取（可删除，删除只是移入 .trash）"
+                : $"{info.ElementCount} 个光学件 · {info.PartCount} 个零件 · 底板 {info.TableSizeX:0}×{info.TableSizeY:0} mm · 修改于 {info.ModifiedText}",
             FontSize = 13,
             Foreground = (Brush)App.Current.Resources["ObNeutralForeground3"],
         };
@@ -87,7 +89,8 @@ public sealed partial class MainPage
 
         var open = new Button
         {
-            Content = "打开", Tag = info.Id,
+            Content = info.IsCorrupt ? "打开（文件损坏）" : "打开", Tag = info.Id,
+            IsEnabled = !info.IsCorrupt,
             Background = (Brush)App.Current.Resources["ObBrandBackground"],
             Foreground = (Brush)App.Current.Resources["ObScreenWhite"],
             Padding = new Thickness(16, 6, 16, 6),
@@ -95,6 +98,7 @@ public sealed partial class MainPage
         };
         open.Click += PortalCardOpen_Click;
         AutomationProperties.SetName(open, $"打开项目 {info.Name}");
+        if (info.IsCorrupt) ToolTipService.SetToolTip(open, "文件损坏，无法打开；可以删除此条目（删除只是移入 .trash）");
 
         var rename = new Button
         {
@@ -205,7 +209,7 @@ public sealed partial class MainPage
         var dialog = new ContentDialog
         {
             Title = "删除项目",
-            Content = $"删除项目「{info.Name}」？此操作不可恢复。",
+            Content = $"删除项目「{info.Name}」？将移入回收站（可从项目目录的 .trash 恢复）。",
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -258,8 +262,8 @@ public sealed partial class MainPage
     {
         try
         {
-            var (info, scene) = _projectStore.Open(id);
-            ApplyOpenedProject(info.Id, info.Name, scene);
+            var (info, scene, warnings) = _projectStore.OpenWithWarnings(id);
+            ApplyOpenedProject(info.Id, info.Name, scene, warnings);
         }
         catch (Exception ex)
         {
@@ -269,10 +273,19 @@ public sealed partial class MainPage
         }
     }
 
-    private void ApplyOpenedProject(string id, string name, Scene scene)
+    /// <summary>读档告警：最多显示 3 条，多的归为「等 N 条」。</summary>
+    private static string FormatWarnings(IReadOnlyList<string> warnings) => warnings.Count switch
+    {
+        0 => "",
+        <= 3 => string.Join("；", warnings),
+        _ => string.Join("；", warnings.Take(3)) + $" 等 {warnings.Count} 条",
+    };
+
+    private void ApplyOpenedProject(string id, string name, Scene scene, IReadOnlyList<string>? warnings = null)
     {
         CoaxialGroup.ClearAllLinks(scene);   // 联动是本次会话的可选项：打开项目一律默认关（只动当前这一条）
         _scene = scene;
+        _geometryCache.Clear();              // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
         _currentProjectId = id;
         _currentProjectName = name;
         _selectedId = null;
@@ -283,7 +296,11 @@ public sealed partial class MainPage
         ResetCamera();
         Refresh(true);
         UpdateProjectTitle();
-        _statusExtra = $"已打开项目「{name}」：{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件";
+        MarkClean();   // 打开 / 新建 / 导入后的初始状态是「已保存」
+        // 计数由 UpdateStatus() 固定拼一次，这里不再重复（P0-3）。
+        string warn = warnings is null ? "" : FormatWarnings(warnings);
+        _statusExtra = $"已打开项目「{name}」" + (warn.Length > 0 ? $" · 读档提示：{warn}" : "");
+        if (warn.Length > 0) PortalFooter.Text = $"读档提示：{warn}";
         UpdateStatus();
     }
 
@@ -307,41 +324,7 @@ public sealed partial class MainPage
     }
 
     /// <summary>保存到当前项目（没有当前项目时：起个名字存成新项目）。</summary>
-    private async void SaveProject()
-    {
-        if (_currentProjectId is null)
-        {
-            string? name = await PromptProjectName("保存为新项目", "未命名项目");
-            if (name is null) return;
-            try
-            {
-                var created = _projectStore.Create(name, _scene);
-                _currentProjectId = created.Id;
-                _currentProjectName = created.Name;
-                UpdateProjectTitle();
-                _statusExtra = $"已保存为新项目「{name}」";
-            }
-            catch (Exception ex)
-            {
-                _statusExtra = $"保存失败：{ex.Message}";
-            }
-            UpdateStatus();
-            return;
-        }
-
-        try
-        {
-            var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
-            _currentProjectName = info.Name;
-            UpdateProjectTitle();
-            _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
-        }
-        catch (Exception ex)
-        {
-            _statusExtra = $"保存失败：{ex.Message}";
-        }
-        UpdateStatus();
-    }
+    private void SaveProject() => _ = TrySaveAsync();
 
     /// <summary>顶栏「门户」：先把当前项目存盘，再回门户。</summary>
     private void PortalButton_Click(object sender, RoutedEventArgs e)
@@ -352,6 +335,7 @@ public sealed partial class MainPage
             {
                 var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
                 _currentProjectName = info.Name;
+                MarkClean();
             }
             catch (Exception ex)
             {
@@ -377,11 +361,11 @@ public sealed partial class MainPage
             if (file is null) return;
 
             string json = await FileIO.ReadTextAsync(file);
-            var scene = SceneJson.LoadAuto(json);
+            var (scene, warnings) = SceneJson.LoadAutoWithWarnings(json);
             string name = Path.GetFileNameWithoutExtension(file.Name);
             if (string.IsNullOrWhiteSpace(name)) name = "导入的存档";
             var info = _projectStore.Create(name, scene);
-            ApplyOpenedProject(info.Id, info.Name, scene);
+            ApplyOpenedProject(info.Id, info.Name, scene, warnings);
         }
         catch (Exception ex)
         {
