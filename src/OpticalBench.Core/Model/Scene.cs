@@ -67,8 +67,14 @@ public sealed class Scene
     }
 
     /// <summary>
-    /// 删除一个零件。子零件不会被连带删除，而是脱离装配留在原地（<see cref="Part.ParentId"/> 置空）；
-    /// 装在这个镜架上的光学件同样脱离（<see cref="OpticalElement.MountPartId"/> 置空）。
+    /// 删除一个零件，并把挂在它上面的东西脱离：子零件 <see cref="Part.ParentId"/> 置空，
+    /// 装在这个镜架上的光学件 <see cref="OpticalElement.MountPartId"/> 置空（子零件 / 光学件都不删除）。
+    /// <para>
+    /// 裸调用<strong>只置空关系、不回填坐标</strong>：子零件变成根零件后会按自己 <see cref="Part.Pos"/> 里
+    /// 那份陈旧的桌面坐标重新解析（面板装上去的常常是 (0,0)，会瞬移），光学件的 <see cref="OpticalElement.Pos"/>
+    /// 也会停在旧值。要「留在原地」请用 <c>AssemblyResolver.RemovePart(scene, resolved, id)</c>
+    /// （先按解析结果回填坐标再调这里）。本方法留给没有子零件的回滚路径（如 AutoMount 建镜架失败时）。
+    /// </para>
     /// </summary>
     public bool RemovePart(string id)
     {

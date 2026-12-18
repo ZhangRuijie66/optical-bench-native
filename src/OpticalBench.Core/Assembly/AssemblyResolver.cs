@@ -453,6 +453,45 @@ public static class AssemblyResolver
     }
 
     /// <summary>
+    /// 删掉一个零件，并让挂在它上面的东西「留在原地」：
+    /// <para>
+    /// 它的每个子零件成为新的根零件，桌面坐标回填为解析出的轴线 XY（子零件自己的子树仍然挂在它身上，
+    /// 跟着它的新位置走）；装在这个镜架上的光学件 <see cref="OpticalElement.Pos"/> 回填为解析出的世界位置，
+    /// 再交给 <see cref="Scene.RemovePart"/> 完成脱离（<c>MountPartId</c> 置空）。
+    /// </para>
+    /// <para>
+    /// 注意：镜架被删后光学件只是留在原地，<strong>不再参与追迹</strong>（<see cref="ResolvedOptic.Traced"/>
+    /// 要求「装着它的镜架还装在接杆上」）；删中间件（例如接杆支架）时接杆成为新根，镜架仍挂在接杆上
+    /// （<c>onPost = parent.Kind == PartKind.Post</c>），光学件照常追迹。
+    /// </para>
+    /// 找不到零件返回 false，场景不变。
+    /// </summary>
+    public static bool RemovePart(Scene scene, ResolvedScene resolved, string partId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var part = scene.FindPart(partId);
+        if (part is null) return false;
+
+        // 先回填再删：子零件脱离后按自己的 Pos 当根零件解析，Pos 必须就是它刚才的轴线位置。
+        foreach (var child in scene.ChildrenOf(partId))
+        {
+            var state = resolved.Part(child.Id);
+            if (state is not null) child.Pos = new Vector3(state.Axis.X, state.Axis.Y, 0f);
+        }
+        // 装在这个零件上的光学件：解析时本来就会把世界位置回写到 el.Pos，这里再显式保证一次
+        // （resolved 可能是删除前拿到的旧快照，这里只信它的世界坐标）。
+        foreach (var el in scene.Elements.Where(e => string.Equals(e.MountPartId, partId, StringComparison.Ordinal)))
+        {
+            var opt = resolved.Optic(el.Id);
+            if (opt is not null) el.Pos = opt.Pos;
+        }
+
+        return scene.RemovePart(partId);
+    }
+
+    /// <summary>
     /// 把零件从装配体上拆下来并留在原地：脱离父零件，桌面坐标回填为它当前的轴线位置。
     /// </summary>
     public static void DetachPart(Scene scene, ResolvedScene resolved, string partId)
