@@ -143,6 +143,16 @@ public static class CoaxialGroup
             }
     }
 
+    /// <summary>
+    /// 清掉场景里所有同轴组的「整组联动」开关 —— 打开项目时调用：联动只是本次会话的可选项，
+    /// 打开项目一律回到默认「关」（只动当前这一条）。
+    /// </summary>
+    public static void ClearAllLinks(Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        foreach (var p in scene.Parts) p.Params.Remove(LinkParam);
+    }
+
     /// <summary>新组号。</summary>
     public static string NewGroupId() => "ag" + Guid.NewGuid().ToString("N")[..8];
 

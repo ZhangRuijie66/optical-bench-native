@@ -506,6 +506,11 @@ public sealed partial class MainPage
             };
             PropsHost.Children.Add(linkBox);
 
+            // 支架锁着时直接在这里点明：整组转不动是哪一条支架锁紧螺丝拧着
+            string? lockedHolder = CoaxialGroup.LockedHolderName(_scene, gid);
+            if (lockedHolder is not null)
+                NoteLine($"⚠「{lockedHolder}」的锁紧螺丝拧着：整组旋转被锁住 —— 先把它松开（螺丝微调 → 锁紧螺丝）再转");
+
             // 整组绕竖直轴旋转（受接杆支架锁紧约束：锁着转不动）
             ActionButton("整组绕竖直轴转 −5°", () => RotateCoaxialGroup(entityId, -5));
             ActionButton("整组绕竖直轴转 ＋5°", () => RotateCoaxialGroup(entityId, +5));

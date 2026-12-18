@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Projects;
 using OpticalBench.Core.Serialization;
@@ -268,6 +269,7 @@ public sealed partial class MainPage
 
     private void ApplyOpenedProject(string id, string name, Scene scene)
     {
+        CoaxialGroup.ClearAllLinks(scene);   // 联动是本次会话的可选项：打开项目一律默认关（只动当前这一条）
         _scene = scene;
         _currentProjectId = id;
         _currentProjectName = name;

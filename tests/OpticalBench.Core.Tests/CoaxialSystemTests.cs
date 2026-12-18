@@ -240,6 +240,19 @@ public class CoaxialGroupTests
         Assert.Equal(y0, roots[0].Pos.Y, 3);
         Assert.Equal(0, scene.Parts.First(p => p.Kind == PartKind.Mount).GetDouble("yaw"), 3);
     }
+    [Fact]
+    public void ClearAllLinks_ResetsLinkageToDefaultOff_ButKeepsGroup()
+    {
+        var (scene, roots, _, _) = BuildCoaxial(2);
+        var resolved = AssemblyResolver.Resolve(scene);
+        CoaxialGroup.Group(scene, resolved, roots[0].Id);
+        CoaxialGroup.SetLinked(scene, roots[0].Id, true);
+        Assert.True(CoaxialGroup.IsLinked(scene, roots[0].Id));
+
+        CoaxialGroup.ClearAllLinks(scene);
+        Assert.False(CoaxialGroup.IsLinked(scene, roots[0].Id));         // 打开项目 → 联动回默认关
+        Assert.NotNull(CoaxialGroup.GroupIdOf(scene, roots[0].Id));      // 组还在，只是不再自动跟随
+    }
 }
 
 /// <summary>
