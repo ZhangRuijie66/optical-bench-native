@@ -53,8 +53,11 @@ if (-not $SkipPush) {
     git push origin main
     if ($LASTEXITCODE -ne 0) { throw 'git push main 失败' }
 }
-if (git tag -l $tag) { throw "tag $tag 已存在" }
-git tag -a $tag -m "v$Version"
+$existingTag = git rev-parse -q --verify "refs/tags/$tag" 2>$null
+if ($existingTag) {
+    $head = git rev-parse HEAD
+    if ($existingTag -ne $head) { throw "tag $tag 已存在且指向别的提交（$existingTag）；本地删掉它（git tag -d $tag）或换版本号。" }
+} else { git tag -a $tag -m "v$Version" }
 if (-not $SkipPush) {
     git push origin $tag
     if ($LASTEXITCODE -ne 0) { throw "git push $tag 失败" }
