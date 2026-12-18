@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 元件预览缩略图：tools/PreviewGen 离屏渲染生成（深 / 浅两套），随程序输出与发布目录一起带走 -->
+    <Content Include="Assets\previews\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 

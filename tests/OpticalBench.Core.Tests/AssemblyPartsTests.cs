@@ -549,4 +549,40 @@ public class AssemblyPartsTests
         Assert.Null(scene.Elements[0].MountPartId);
         Assert.Equal(15.999d, scene.Elements[0].GetDouble("postSlide", -1), 3);
     }
+
+    // ── 库目录（抽屉树 + 预览图） ────────────────────────────────────────────
+
+    private static IEnumerable<LibraryItem> Flatten(LibraryGroup group) =>
+        group.Items.Concat(group.Children.SelectMany(Flatten));
+
+    [Fact]
+    public void Groups_CoverCatalogExactlyOnce_AndCountsAddUp()
+    {
+        Assert.Equal(4, PartLibrary.Groups.Count);
+        var listed = PartLibrary.Groups.SelectMany(Flatten).Select(i => i.Key).ToArray();
+        Assert.Equal(PartLibrary.Catalog.Count, listed.Length);
+        Assert.Equal(PartLibrary.Catalog.Count, listed.Distinct().Count());
+        Assert.Equal(
+            PartLibrary.Catalog.Select(i => i.Key).OrderBy(k => k, StringComparer.Ordinal),
+            listed.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(PartLibrary.Catalog.Count, PartLibrary.Groups.Sum(g => g.TotalCount));
+
+        // 每个条目都要有非空短名（瓦片上显示的就是它）
+        Assert.All(PartLibrary.Catalog, i => Assert.False(string.IsNullOrWhiteSpace(i.Short)));
+        // 每个大类下面至少有内容（直接条目或子抽屉）
+        Assert.All(PartLibrary.Groups, g => Assert.True(g.TotalCount > 0));
+    }
+
+    [Fact]
+    public void PreviewFiles_ExistForEveryLibraryItem_BothThemes()
+    {
+        const string previewDir = @"D:\光学\optical-bench-native\src\OpticalBench.App\Assets\previews";
+        if (!Directory.Exists(previewDir)) return;   // 仓库外的机器上跳过
+
+        foreach (var item in PartLibrary.Catalog)
+        {
+            Assert.True(File.Exists(Path.Combine(previewDir, $"{item.Key}.dark.png")), $"缺少深色预览：{item.Key}");
+            Assert.True(File.Exists(Path.Combine(previewDir, $"{item.Key}.light.png")), $"缺少浅色预览：{item.Key}");
+        }
+    }
 }

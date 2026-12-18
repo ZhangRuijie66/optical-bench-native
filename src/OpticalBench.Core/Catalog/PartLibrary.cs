@@ -30,7 +30,26 @@ public sealed record LibraryItem(
     string Label,
     LibraryCategory Category,
     PartEntry? Part = null,
-    ElementLibraryEntry? Optic = null);
+    ElementLibraryEntry? Optic = null,
+    string? ShortLabel = null)
+{
+    /// <summary>界面瓦片上显示的短名（没给短名时退回完整文案）。</summary>
+    public string Short => ShortLabel ?? Label;
+}
+
+/// <summary>
+/// 库目录的一个抽屉节点：可以有直接条目，也可以有子抽屉（子类）。
+/// <see cref="Key"/> 稳定，界面用它记住展开 / 收起状态。
+/// </summary>
+public sealed record LibraryGroup(
+    string Key,
+    string Title,
+    IReadOnlyList<LibraryItem> Items,
+    IReadOnlyList<LibraryGroup> Children)
+{
+    /// <summary>这个抽屉下面一共多少条目（含子抽屉）。</summary>
+    public int TotalCount => Items.Count + Children.Sum(c => c.TotalCount);
+}
 
 /// <summary>
 /// 零件库：全部可摆放的零件型号 + 分类。
@@ -50,6 +69,9 @@ public static class PartLibrary
 
     /// <summary>分类后的完整库（光学件 + 零件），界面直接按类别分组渲染。</summary>
     public static IReadOnlyList<LibraryItem> Catalog { get; } = BuildCatalog();
+
+    /// <summary>界面用的抽屉树：大类 → 子类 → 条目。</summary>
+    public static IReadOnlyList<LibraryGroup> Groups { get; } = BuildGroups();
 
     public static PartEntry Get(string key) =>
         Map.TryGetValue(key, out var entry)
@@ -136,7 +158,7 @@ public static class PartLibrary
     {
         var items = new List<LibraryItem>();
         foreach (var optic in ElementLibrary.All)
-            items.Add(new LibraryItem(optic.Key, optic.Label, LibraryCategory.Optic, null, optic));
+            items.Add(new LibraryItem(optic.Key, optic.Label, LibraryCategory.Optic, null, optic, optic.Label));
         foreach (var entry in All)
         {
             var category = entry.Kind switch
@@ -145,8 +167,89 @@ public static class PartLibrary
                 PartKind.Base or PartKind.Holder or PartKind.Post => LibraryCategory.Support,
                 _ => LibraryCategory.Fastener,
             };
-            items.Add(new LibraryItem(entry.Key, entry.Label, category, entry));
+            items.Add(new LibraryItem(entry.Key, entry.Label, category, entry, null, ShortName(entry)));
         }
         return items;
+    }
+
+    /// <summary>瓦片上显示的短名：型号 + 一句中文（长说明放在悬停提示里）。</summary>
+    public static string ShortName(PartEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        switch (entry.Kind)
+        {
+            case PartKind.Mount:
+                if (MountSpecs.TryGet(entry.Key, out var spec) && spec.Style == "tube")
+                    return $"{entry.Key} 套管";
+                return entry.Key switch
+                {
+                    "LMR1" => "LMR1 透镜座 Ø1″",
+                    "LMR2" => "LMR2 透镜座 Ø2″",
+                    "KM100" => "KM100 运动学镜架",
+                    "KM200" => "KM200 运动学镜架",
+                    "CP33" => "CP33 笼板",
+                    "LCP34" => "LCP34 笼板",
+                    "C4W" => "C4W 笼式立方",
+                    "KCB1" => "KCB1 直角架",
+                    "PLATFORM" => "棱镜平台",
+                    "PLATE" => "屏 / 样品夹持座",
+                    "HOUSING" => "光源壳体托架",
+                    _ => entry.Key,
+                };
+
+            case PartKind.Base:
+                return entry.Key switch
+                {
+                    "BE1" => "BE1 底座",
+                    "DT12XY" => "DT12XY 位移台",
+                    "RP005" => "RP005 旋转台",
+                    _ => entry.Key,
+                };
+
+            case PartKind.Holder:
+                return $"{entry.Key} 套筒";
+
+            case PartKind.Post:
+                return $"{entry.Key} 接杆";
+
+            case PartKind.Clamp:
+                return "CF125C 压块";
+
+            default:
+                return "松不脱螺丝";
+        }
+    }
+
+    /// <summary>大类 → 子类 的抽屉树（顺序即界面顺序）。</summary>
+    private static IReadOnlyList<LibraryGroup> BuildGroups()
+    {
+        LibraryItem[] In(params string[] keys) =>
+            keys.Select(k => Catalog.First(i => string.Equals(i.Key, k, StringComparison.Ordinal))).ToArray();
+
+        var optics = Catalog.Where(i => i.Category == LibraryCategory.Optic).ToArray();
+        var tubes = Catalog
+            .Where(i => i.Part is { Kind: PartKind.Mount } && MountSpecs.TryGet(i.Key, out var s) && s.Style == "tube")
+            .ToArray();
+        var bases = Catalog.Where(i => i.Part is { Kind: PartKind.Base }).ToArray();
+        var holders = Catalog.Where(i => i.Part is { Kind: PartKind.Holder }).ToArray();
+        var posts = Catalog.Where(i => i.Part is { Kind: PartKind.Post }).ToArray();
+        var fasteners = Catalog.Where(i => i.Category == LibraryCategory.Fastener).ToArray();
+
+        return
+        [
+            new LibraryGroup("optic", "光学元件", optics, []),
+            new LibraryGroup("mount", "镜架 / 安装座", [], [
+                new LibraryGroup("mount.fixed", "透镜座与调整架", In("LMR1", "LMR2", "KM100", "KM200"), []),
+                new LibraryGroup("mount.tube", "透镜套管", tubes, []),
+                new LibraryGroup("mount.cage", "笼式", In("CP33", "LCP34", "C4W", "KCB1"), []),
+                new LibraryGroup("mount.special", "专用夹持", In("PLATFORM", "PLATE", "HOUSING"), []),
+            ]),
+            new LibraryGroup("support", "支撑结构", [], [
+                new LibraryGroup("support.base", "底座 / 位移台", bases, []),
+                new LibraryGroup("support.holder", "接杆支架（套筒）", holders, []),
+                new LibraryGroup("support.post", "接杆", posts, []),
+            ]),
+            new LibraryGroup("fastener", "紧固件", fasteners, []),
+        ];
     }
 }

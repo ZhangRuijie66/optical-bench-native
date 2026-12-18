@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using OpticalBench.App.Controls;
 using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Catalog;
@@ -134,55 +135,177 @@ public sealed partial class MainPage : Page
         }
     }
 
-    /// <summary>零件库：按类别分组（光学元件 / 镜架 / 支撑结构 / 紧固件），每个条目单独摆放。</summary>
+    // ── 零件库：分类抽屉 + 缩略图瓦片 ────────────────────────────────────────
+
+    /// <summary>各抽屉的展开状态（键 = LibraryGroup.Key）。</summary>
+    private readonly Dictionary<string, bool> _drawerOpen = new(StringComparer.Ordinal);
+
+    /// <summary>已建好的抽屉：折叠时直接改可见性与箭头，不重建整列（避免滚动位置被重置）。</summary>
+    private readonly Dictionary<string, (FrameworkElement Body, TextBlock Chevron)> _drawerRefs = new(StringComparer.Ordinal);
+
+    /// <summary>默认展开状态：只有「光学元件」默认展开；子抽屉默认展开，只有 16 根透镜套管的抽屉默认收起。</summary>
+    private static bool DefaultOpen(string key) => key switch
+    {
+        "optic" => true,
+        "mount" or "support" or "fastener" => false,
+        "mount.tube" => false,
+        _ => true,
+    };
+
+    private bool IsDrawerOpen(LibraryGroup group) =>
+        _drawerOpen.TryGetValue(group.Key, out var open) ? open : DefaultOpen(group.Key);
+
+    private void ToggleDrawer(string key)
+    {
+        bool next = !(_drawerOpen.TryGetValue(key, out var open) ? open : DefaultOpen(key));
+        _drawerOpen[key] = next;
+        if (_drawerRefs.TryGetValue(key, out var refs))
+        {
+            refs.Chevron.Text = next ? "▾" : "▸";
+            refs.Body.Visibility = next ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>零件库：分类抽屉（大类 → 子类），每个条目是一块带预览图的瓦片。</summary>
     private void BuildLibrary()
     {
         LibraryHost.Children.Clear();
-        double xs = (double)App.Current.Resources["ObSpacingXS"];
-        double xxs = (double)App.Current.Resources["ObSpacingXXS"];
-        double fs200 = (double)App.Current.Resources["ObFontSizeBase200"];
-        double fs300 = (double)App.Current.Resources["ObFontSizeBase300"];
-
-        foreach (var category in new[]
-                 {
-                     LibraryCategory.Optic, LibraryCategory.Mount,
-                     LibraryCategory.Support, LibraryCategory.Fastener,
-                 })
-        {
-            LibraryHost.Children.Add(new TextBlock
-            {
-                Text = PartLibrary.CategoryLabel(category),
-                FontSize = fs200,
-                FontWeight = new Windows.UI.Text.FontWeight(600),
-                Foreground = TBrush("ObNeutralForeground3"),
-                Margin = new Thickness(0, xs, 0, xxs),
-            });
-
-            var wrap = new WrapPanel();
-            foreach (var item in PartLibrary.Catalog.Where(i => i.Category == category))
-            {
-                var b = new Button
-                {
-                    Content = item.Label,
-                    Tag = item.Key,
-                    Height = (double)App.Current.Resources["ObHeightControl"],
-                    Margin = new Thickness(xxs),
-                    FontSize = fs200,
-                    Padding = new Thickness(xs, 0, xs, 0),
-                };
-                ToolTipService.SetToolTip(b, "单击放到桌面 · 拖到桌面指定位置");
-                AutomationProperties.SetName(b, item.Label);
-                b.Click += (_, _) =>
-                {
-                    if (_libraryDragging) return;   // 拖放已由 Root_PointerReleased 处理
-                    PlaceLibraryItem(item.Key, null);
-                };
-                b.PointerPressed += LibraryItem_PointerPressed;
-                wrap.Children.Add(b);
-            }
-            LibraryHost.Children.Add(wrap);
-        }
+        _drawerRefs.Clear();
+        foreach (var group in PartLibrary.Groups)
+            LibraryHost.Children.Add(BuildDrawer(group, 0));
     }
+
+    private FrameworkElement BuildDrawer(LibraryGroup group, int depth)
+    {
+        double xs = (double)App.Current.Resources["ObSpacingXS"];
+        double fs200 = (double)App.Current.Resources["ObFontSizeBase200"];
+        bool open = IsDrawerOpen(group);
+
+        var chevron = new TextBlock
+        {
+            Text = open ? "▾" : "▸",
+            FontSize = fs200,
+            Foreground = TBrush("ObNeutralForeground3"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Width = 12,
+        };
+        var title = new TextBlock
+        {
+            Text = group.Title,
+            FontSize = depth == 0 ? fs200 : fs200 - 1,
+            FontWeight = new Windows.UI.Text.FontWeight(depth == 0 ? (ushort)600 : (ushort)500),
+            Foreground = TBrush(depth == 0 ? "ObNeutralForeground1" : "ObNeutralForeground2"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var count = new TextBlock
+        {
+            Text = group.TotalCount.ToString(),
+            FontSize = 10,
+            Foreground = TBrush("ObNeutralForeground3"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var grid = new Grid { ColumnSpacing = xs };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(chevron);
+        Grid.SetColumn(title, 1);
+        grid.Children.Add(title);
+        Grid.SetColumn(count, 2);
+        grid.Children.Add(count);
+
+        var header = new Button
+        {
+            Content = grid,
+            Tag = group.Key,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = depth == 0 ? 32 : 28,
+            Padding = new Thickness(depth == 0 ? xs : xs * 2, 0, xs, 0),
+            Margin = new Thickness(0, depth == 0 ? 4 : 0, 0, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(4),
+        };
+        AutomationProperties.SetName(header, $"{group.Title}（{group.TotalCount}）");
+        header.Click += (_, _) => ToggleDrawer(group.Key);
+
+        var body = new StackPanel { Visibility = open ? Visibility.Visible : Visibility.Collapsed };
+        if (group.Items.Count > 0)
+        {
+            var wrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+            foreach (var item in group.Items) wrap.Children.Add(BuildTile(item));
+            body.Children.Add(wrap);
+        }
+        foreach (var child in group.Children)
+            body.Children.Add(BuildDrawer(child, depth + 1));
+
+        _drawerRefs[group.Key] = (body, chevron);
+
+        var container = new StackPanel();
+        container.Children.Add(header);
+        container.Children.Add(body);
+        return container;
+    }
+
+    /// <summary>库条目瓦片：预览缩略图（随主题换深/浅） + 短名；悬停提示给完整型号说明。</summary>
+    private FrameworkElement BuildTile(LibraryItem item)
+    {
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = 2,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+
+        var preview = new Image
+        {
+            Width = 52,
+            Height = 52,
+            Stretch = Stretch.Uniform,
+            Source = PreviewSource(item.Key),
+        };
+        AutomationProperties.SetName(preview, $"{item.Short} 预览图");
+        stack.Children.Add(preview);
+        stack.Children.Add(new TextBlock
+        {
+            Text = item.Short,
+            FontSize = 11,
+            Width = 92,
+            MaxLines = 2,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = TBrush("ObNeutralForeground2"),
+        });
+
+        var tile = new Button
+        {
+            Content = stack,
+            Tag = item.Key,
+            Width = 100,
+            Padding = new Thickness(2, 4, 2, 4),
+            Margin = new Thickness(2),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+        };
+        ToolTipService.SetToolTip(tile, $"{item.Label}\n单击放到桌面空位 · 或拖到桌面指定位置");
+        AutomationProperties.SetName(tile, item.Label);
+        tile.Click += (_, _) =>
+        {
+            if (_libraryDragging) return;   // 拖放已由 Root_PointerReleased 处理
+            PlaceLibraryItem(item.Key, null);
+        };
+        tile.PointerPressed += LibraryItem_PointerPressed;
+        return tile;
+    }
+
+    /// <summary>元件预览图：应用自带 Assets/previews/&lt;型号&gt;.(dark|light).png，由 tools/PreviewGen 离屏渲染生成。</summary>
+    private static BitmapImage PreviewSource(string key) =>
+        new(new Uri($"ms-appx:///Assets/previews/{key}.{(App.CurrentApp.IsDark ? "dark" : "light")}.png"));
 
     private void LibraryItem_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
@@ -388,7 +511,11 @@ public sealed partial class MainPage : Page
         };
         ApplyToolButtons();
         if (_host is not null) _host.IsDark = App.CurrentApp.IsDark;
-        if (_ready) Refresh(true);
+        if (_ready)
+        {
+            BuildLibrary();   // 重新取图：预览缩略图跟着深 / 浅主题换一套
+            Refresh(true);
+        }
     }
 
     // ── 场景操作 ────────────────────────────────────────────────────────────
