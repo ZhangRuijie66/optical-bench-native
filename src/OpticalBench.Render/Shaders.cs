@@ -34,6 +34,8 @@ cbuffer FrameCB : register(b0)
     float4 gTableTop;               // 线性台面顶色（TableTop）
     float4 gTableEdge;              // 线性台面侧边色（TableEdge）
     float4 gTableHole;              // 线性安装孔色（TableHole）
+    float4 gGlowParams;             // x = 模糊一步 u 步长，y = 模糊一步 v 步长，z = 合成强度，w = 保留
+    float4 gGlowColor;              // 线性辉光色（SelectionOutline）
 };
 
 // ---- 逐网格常量（b1） ----
@@ -50,6 +52,8 @@ Texture2D<float> gPatternTex : register(t0);
 SamplerState gPatternSampler : register(s0);
 Texture2D<float4> gBlitTex : register(t1);
 SamplerState gBlitSampler : register(s1);
+Texture2D<float4> gGlowTex : register(t2);
+SamplerState gGlowSampler : register(s2);
 
 // 单位光强（消色差，仅表示“白光的量”，不是配色）。配色全部来自上面的常量缓冲。
 static const float3 kLight = float3(1.0, 1.0, 1.0);
@@ -462,6 +466,38 @@ float4 BlitPS(BlitOut i) : SV_Target
     float3 lin = gBlitTex.SampleLevel(gBlitSampler, i.uv, 0.0).rgb;
     return float4(LinearToSrgb(lin), 1.0);
 }
+
+// ============================================================================
+// 5. 选中 / 拖动目标高亮：辉光（低分辨率掩膜 → 可分离高斯模糊 → 加色合成）
+// ============================================================================
+float4 GlowMaskPS(MeshVSOut i) : SV_Target
+{
+    // 只画选中的那些网格：不加光照，纯白当掩膜
+    return float4(1.0, 1.0, 1.0, 1.0);
+}
+
+float4 GlowBlurPS(BlitOut i) : SV_Target
+{
+    // 5 抽可分离高斯（二项式权重 1:4:6:4:1 → 归一化），步长与方向由 gGlowParams.xy 给出
+    float2 s = gGlowParams.xy;
+    float3 c = gGlowTex.SampleLevel(gGlowSampler, i.uv, 0.0).rgb * 0.375;
+    c += (gGlowTex.SampleLevel(gGlowSampler, i.uv + s, 0.0).rgb
+        + gGlowTex.SampleLevel(gGlowSampler, i.uv - s, 0.0).rgb) * 0.25;
+    c += (gGlowTex.SampleLevel(gGlowSampler, i.uv + s * 2.0, 0.0).rgb
+        + gGlowTex.SampleLevel(gGlowSampler, i.uv - s * 2.0, 0.0).rgb) * 0.0625;
+    return float4(c, 1.0);
+}
+
+float4 GlowCompositePS(BlitOut i) : SV_Target
+{
+    // gBlitTex（t1）在这里装的是清晰掩膜（物体本体），gGlowTex（t2）是模糊后的掩膜。
+    // 相减 → 只在轮廓外侧留下光晕；本体只带一点自发光，原有材质细节照常可见。
+    float3 sharp = gBlitTex.SampleLevel(gBlitSampler, i.uv, 0.0).rgb;
+    float3 blur = gGlowTex.SampleLevel(gGlowSampler, i.uv, 0.0).rgb;
+    float3 c = saturate(blur - sharp) + sharp * 0.07;
+    // 加色混合（One/One）：只输出要叠到已解析画面上的线性辉光色
+    return float4(c * gGlowColor.rgb * gGlowParams.z, 1.0);
+}
 """;
 
     private const ShaderFlags Flags = ShaderFlags.OptimizationLevel3;
@@ -474,6 +510,9 @@ float4 BlitPS(BlitOut i) : SV_Target
     public static readonly Lazy<byte[]> LinePS = new(() => Compile("LinePS", "ps_5_0"));
     public static readonly Lazy<byte[]> BlitVS = new(() => Compile("BlitVS", "vs_5_0"));
     public static readonly Lazy<byte[]> BlitPS = new(() => Compile("BlitPS", "ps_5_0"));
+    public static readonly Lazy<byte[]> GlowMaskPS = new(() => Compile("GlowMaskPS", "ps_5_0"));
+    public static readonly Lazy<byte[]> GlowBlurPS = new(() => Compile("GlowBlurPS", "ps_5_0"));
+    public static readonly Lazy<byte[]> GlowCompositePS = new(() => Compile("GlowCompositePS", "ps_5_0"));
 
     private static byte[] Compile(string entryPoint, string profile)
     {

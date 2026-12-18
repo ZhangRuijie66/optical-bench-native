@@ -102,6 +102,7 @@ public sealed class Renderer : IDisposable
     // ---- 着色器与输入布局 ----
     private ID3D11VertexShader _backdropVS = null!, _meshVS = null!, _lineVS = null!, _blitVS = null!;
     private ID3D11PixelShader _backdropPS = null!, _meshPS = null!, _linePS = null!, _blitPS = null!;
+    private ID3D11PixelShader _glowMaskPS = null!, _glowBlurPS = null!, _glowCompositePS = null!;
     private ID3D11InputLayout _meshLayout = null!, _lineLayout = null!;
 
     // ---- 管线状态 ----
@@ -123,6 +124,14 @@ public sealed class Renderer : IDisposable
     private ID3D11RenderTargetView _resolvedRtv = null!;
     private ID3D11ShaderResourceView _resolvedSrv = null!;
     private ID3D11Texture2D _stagingTex = null!;
+
+    // ---- 选中辉光：半分辨率浮点目标（A = 掩膜 / 模糊结果，B = 模糊中转） ----
+    private int _glowWidth, _glowHeight;
+    private ID3D11Texture2D _glowTexA = null!, _glowTexB = null!;
+    private ID3D11RenderTargetView _glowRtvA = null!, _glowRtvB = null!;
+    private ID3D11ShaderResourceView _glowSrvA = null!, _glowSrvB = null!;
+    private FrameConstants _frameConstants;
+    private readonly List<GpuMesh> _glowScratch = new();
 
     // ---- 网格缓存（按数组引用增量识别） ----
     private readonly Dictionary<MeshKey, GpuMesh> _meshCache = new();
@@ -300,6 +309,9 @@ public sealed class Renderer : IDisposable
         _linePS = Track(_device.CreatePixelShader(ShaderLibrary.LinePS.Value));
         _blitVS = Track(_device.CreateVertexShader(ShaderLibrary.BlitVS.Value));
         _blitPS = Track(_device.CreatePixelShader(ShaderLibrary.BlitPS.Value));
+        _glowMaskPS = Track(_device.CreatePixelShader(ShaderLibrary.GlowMaskPS.Value));
+        _glowBlurPS = Track(_device.CreatePixelShader(ShaderLibrary.GlowBlurPS.Value));
+        _glowCompositePS = Track(_device.CreatePixelShader(ShaderLibrary.GlowCompositePS.Value));
 
         var meshElements = new[]
         {
@@ -422,6 +434,9 @@ public sealed class Renderer : IDisposable
         Release(ref _lineVS);
         Release(ref _blitPS);
         Release(ref _blitVS);
+        Release(ref _glowCompositePS);
+        Release(ref _glowBlurPS);
+        Release(ref _glowMaskPS);
         Release(ref _meshPS);
         Release(ref _meshVS);
         Release(ref _backdropPS);
@@ -468,6 +483,12 @@ public sealed class Renderer : IDisposable
             // ignore
         }
         Release(ref _stagingTex);
+        Release(ref _glowSrvB);
+        Release(ref _glowRtvB);
+        Release(ref _glowTexB);
+        Release(ref _glowSrvA);
+        Release(ref _glowRtvA);
+        Release(ref _glowTexA);
         Release(ref _resolvedSrv);
         Release(ref _resolvedRtv);
         Release(ref _resolvedTex);
@@ -513,6 +534,8 @@ public sealed class Renderer : IDisposable
         public Vector4 TableTop;
         public Vector4 TableEdge;
         public Vector4 TableHole;
+        public Vector4 GlowParams;
+        public Vector4 GlowColor;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -605,6 +628,19 @@ public sealed class Renderer : IDisposable
 
         var stagingDesc = new Texture2DDescription(Format.B8G8R8A8_UNorm_SRgb, w, h, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read, 1, 0);
         _stagingTex = Track(_device.CreateTexture2D(stagingDesc));
+
+        // 选中辉光：全分辨率掩膜目标（A = 掩膜 / 模糊结果，B = 模糊中转 / 清晰掩膜）。
+        // 用全分辨率是为了让光晕内缘贴着真实的物体轮廓，不出现半分辨率掩膜的锯齿点。
+        _glowWidth = Math.Max(1, width);
+        _glowHeight = Math.Max(1, height);
+        var glowDesc = new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)_glowWidth, (uint)_glowHeight, 1, 1,
+            BindFlags.RenderTarget | BindFlags.ShaderResource, ResourceUsage.Default, CpuAccessFlags.None, 1, 0);
+        _glowTexA = Track(_device.CreateTexture2D(glowDesc));
+        _glowRtvA = Track(_device.CreateRenderTargetView(_glowTexA));
+        _glowSrvA = Track(_device.CreateShaderResourceView(_glowTexA));
+        _glowTexB = Track(_device.CreateTexture2D(glowDesc));
+        _glowRtvB = Track(_device.CreateRenderTargetView(_glowTexB));
+        _glowSrvB = Track(_device.CreateShaderResourceView(_glowTexB));
 
         _targetWidth = width;
         _targetHeight = height;
@@ -1021,14 +1057,24 @@ public sealed class Renderer : IDisposable
             TableTop = PaletteLinear("TableTop", _isDark),
             TableEdge = PaletteLinear("TableEdge", _isDark),
             TableHole = PaletteLinear("TableHole", _isDark),
+            GlowParams = new Vector4(_glowWidth > 0 ? 1f / _glowWidth : 0f, _glowHeight > 0 ? 1f / _glowHeight : 0f,
+                _isDark ? 1.7f : 2.6f, 0f),
+            GlowColor = PaletteLinear("SelectionOutline", _isDark),
         };
-        // 动态常量缓冲用 Map(WriteDiscard) 写入（UpdateSubresource 对 Dynamic 缓冲并不可靠）
+        _frameConstants = fc;
+        WriteFrameBuffer(in fc);
+    }
+
+    /// <summary>把帧常量整块写进 b0（动态常量缓冲用 Map(WriteDiscard) 写入；UpdateSubresource 对 Dynamic 缓冲不可靠）。</summary>
+    private unsafe void WriteFrameBuffer(in FrameConstants fc)
+    {
+        var copy = fc;
         var mapped = _context.Map(_frameCB, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
         try
         {
             unsafe
             {
-                Unsafe.Write((void*)mapped.DataPointer, fc);
+                Unsafe.Write((void*)mapped.DataPointer, copy);
             }
         }
         finally
@@ -1250,6 +1296,9 @@ public sealed class Renderer : IDisposable
         if (_sampleCount > 1)
             ctx.ResolveSubresource(_resolvedTex!, 0, _msaaColor!, 0, Format.B8G8R8A8_UNorm_SRgb);
 
+        // ---- 7) 选中 / 目标高亮辉光（叠到已解析画面上）----
+        RenderGlow(scene, width, height);
+
         // ---- 统计 ----
         _framesRendered++;
         _lastOpaque = _opaqueScratch.Count;
@@ -1257,6 +1306,117 @@ public sealed class Renderer : IDisposable
         _lastRays = raySegs;
         _lastRings = ringSegs;
         _lastOutlines = outlineSegs;
+    }
+
+    // ============================================================================================
+    // 选中 / 目标高亮：辉光
+    // ============================================================================================
+
+    /// <summary>
+    /// 给选中的实体（以及拖动装配时的目标）加辉光：把它自己的网格以纯白画进 1/2 分辨率掩膜 →
+    /// 两轮可分离高斯模糊 → 以 SelectionOutline 色加色叠回已解析画面。
+    /// 取代原来的「特征边红线框 + 台面红圈」。
+    /// </summary>
+    private void RenderGlow(RenderScene scene, int width, int height)
+    {
+        string? selected = scene.SelectedTag;
+        string? highlight = scene.HighlightTag;
+        if (string.IsNullOrEmpty(selected) && string.IsNullOrEmpty(highlight)) return;
+        if (_glowTexA is null || _glowWidth <= 0) return;
+
+        _glowScratch.Clear();
+        for (int i = 0; i < _frameMeshes.Count; i++)
+        {
+            var gm = _frameMeshes[i];
+            if (gm.Empty) continue;
+            string tag = gm.Key.Tag;
+            if ((!string.IsNullOrEmpty(selected) && string.Equals(tag, selected, StringComparison.Ordinal)) ||
+                (!string.IsNullOrEmpty(highlight) && string.Equals(tag, highlight, StringComparison.Ordinal)))
+                _glowScratch.Add(gm);
+        }
+        if (_glowScratch.Count == 0) return;
+
+        var ctx = _context;
+
+        // 掩膜绘制：选中的网格 → 纯白（无光照、无深度、背面也画）
+        void DrawMask(ID3D11RenderTargetView target)
+        {
+            ctx.OMSetRenderTargets(target, null);
+            ctx.ClearRenderTargetView(target, new Color4(0f, 0f, 0f, 1f));
+            ctx.RSSetViewport(0, 0, _glowWidth, _glowHeight, 0f, 1f);
+            ctx.RSSetState(_rsNoCull);
+            ctx.OMSetBlendState(_bsOpaque);
+            ctx.OMSetDepthStencilState(_dsDepthOff, 0);
+            ctx.IASetInputLayout(_meshLayout);
+            ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            ctx.VSSetShader(_meshVS);
+            ctx.PSSetShader(_glowMaskPS);
+            ctx.VSSetConstantBuffer(0, _frameCB);
+            for (int i = 0; i < _glowScratch.Count; i++)
+            {
+                var gm = _glowScratch[i];
+                ctx.IASetVertexBuffer(0, gm.VertexBuffer, MeshVertexStride, 0);
+                ctx.IASetIndexBuffer(gm.IndexBuffer, Format.R32_UInt, 0);
+                ctx.DrawIndexed((uint)gm.IndexCount, 0, 0);
+            }
+        }
+
+        // 1) 掩膜进 A
+        DrawMask(_glowRtvA!);
+
+        // 2) 模糊：两轮（水平 + 竖直），A → B → A → B → A
+        ctx.IASetInputLayout(null!);
+        ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        ctx.VSSetShader(_blitVS);
+        ctx.PSSetShader(_glowBlurPS);
+        ctx.VSSetConstantBuffer(0, _frameCB);
+        ctx.PSSetConstantBuffer(0, _frameCB);
+        ctx.PSSetSampler(2, _samplerLinear);
+
+        float stepU = 1.6f / _glowWidth;   // 每步 1.6 px，三轮模糊 → 光晕外扩约 10 px
+        float stepV = 1.6f / _glowHeight;
+        BlurGlowPass(ctx, _glowSrvA!, _glowRtvB!, stepU, 0f);
+        BlurGlowPass(ctx, _glowSrvB!, _glowRtvA!, 0f, stepV);
+        BlurGlowPass(ctx, _glowSrvA!, _glowRtvB!, stepU, 0f);
+        BlurGlowPass(ctx, _glowSrvB!, _glowRtvA!, 0f, stepV);
+        BlurGlowPass(ctx, _glowSrvA!, _glowRtvB!, stepU, 0f);
+        BlurGlowPass(ctx, _glowSrvB!, _glowRtvA!, 0f, stepV);
+
+        // 3) 清晰掩膜留在 B（合成时用它把轮廓内扣掉，只留轮廓外的光晕）
+        DrawMask(_glowRtvB!);
+
+        // 4) 加色合成到已解析画面：t1 = 清晰掩膜，t2 = 模糊掩膜
+        ctx.OMSetRenderTargets(_resolvedRtv, null);
+        ctx.RSSetViewport(0, 0, width, height, 0f, 1f);
+        ctx.RSSetState(_rsNoCull);
+        ctx.OMSetBlendState(_bsAdditive);
+        ctx.OMSetDepthStencilState(_dsDepthOff, 0);
+        ctx.IASetInputLayout(null!);
+        ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        ctx.VSSetShader(_blitVS);
+        ctx.PSSetShader(_glowCompositePS);
+        ctx.VSSetConstantBuffer(0, _frameCB);
+        ctx.PSSetConstantBuffer(0, _frameCB);
+        ctx.PSSetShaderResource(1, _glowSrvB);
+        ctx.PSSetSampler(1, _samplerLinear);
+        ctx.PSSetShaderResource(2, _glowSrvA);
+        ctx.PSSetSampler(2, _samplerLinear);
+        ctx.Draw(3, 0);
+
+        ctx.ClearState();
+    }
+
+    private void BlurGlowPass(ID3D11DeviceContext ctx, ID3D11ShaderResourceView source, ID3D11RenderTargetView target,
+        float stepU, float stepV)
+    {
+        var fc = _frameConstants;
+        fc.GlowParams = new Vector4(stepU, stepV, fc.GlowParams.Z, 0f);
+        WriteFrameBuffer(in fc);
+
+        ctx.OMSetRenderTargets(target, null);
+        ctx.RSSetViewport(0, 0, _glowWidth, _glowHeight, 0f, 1f);
+        ctx.PSSetShaderResource(2, source);
+        ctx.Draw(3, 0);
     }
 
     private void BindLinePipeline(ID3D11DeviceContext ctx, ID3D11DepthStencilState depthState, ID3D11BlendState blendState)

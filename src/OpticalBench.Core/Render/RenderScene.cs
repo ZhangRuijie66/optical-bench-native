@@ -189,6 +189,9 @@ public sealed class RenderScene
     /// <summary>当前选中元件的 Tag（用于拾取高亮与状态显示）。</summary>
     public string? SelectedTag { get; set; }
 
+    /// <summary>拖动装配时的目标高亮 Tag（与选中同样以辉光显示）。</summary>
+    public string? HighlightTag { get; set; }
+
     public TableSpec Table { get; set; } = TableSpec.Default;
 
     /// <summary>是否显示入射光（激发）。</summary>

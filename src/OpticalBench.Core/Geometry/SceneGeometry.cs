@@ -4,7 +4,6 @@ using OpticalBench.Core.Geometry;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Patterns;
 using OpticalBench.Core.Render;
-using OpticalBench.Core.Theme;
 
 namespace OpticalBench.Core.Geometry;
 
@@ -46,7 +45,6 @@ public sealed class GeometryOptions
 public static class SceneGeometry
 {
     private const float RayIntensityCutoff = 1e-3f;
-    private const float FeatureAngleDeg = 30f;
 
     public static RenderScene Build(Scene scene, GeometryOptions options)
     {
@@ -136,27 +134,12 @@ public static class SceneGeometry
                 highlightMeshes.AddRange(bodies);
         }
 
+        // 选中 / 拖动目标高亮：只把 Tag 交给渲染层，由它做「物体自身发光 + 外圈柔光」的辉光（bloom）；
+        // 不再生成特征边线框（Outlines）与台面红圈（Rings）——那两种叠层又乱又挡住零件本体。
         if (options.SelectedId is not null && selectedMeshes.Count > 0)
-        {
             result.SelectedTag = options.SelectedId;
-            result.Outlines.AddRange(ExtractFeatureEdges(selectedMeshes));
-
-            var selectedElement = scene.FindById(options.SelectedId);
-            Vector3 center = selectedElement is not null
-                ? selectedElement.Pos
-                : resolved.Part(options.SelectedId)?.Axis ?? Vector3.Zero;
-            result.Rings.Add(BuildGroundRing(center, selectedMeshes, options.IsDark));
-        }
-
         if (options.HighlightId is not null && highlightMeshes.Count > 0)
-        {
-            result.Outlines.AddRange(ExtractFeatureEdges(highlightMeshes));
-            var highlightElement = scene.FindById(options.HighlightId);
-            Vector3 highlightCenter = highlightElement is not null
-                ? highlightElement.Pos
-                : resolved.Part(options.HighlightId)?.Axis ?? Vector3.Zero;
-            result.Rings.Add(BuildGroundRing(highlightCenter, highlightMeshes, options.IsDark));
-        }
+            result.HighlightTag = options.HighlightId;
 
         // 光束体积网格：ShowBeams 为真且拿到光束包络时生成；
         // 按 Beam.IsEmission 过滤（入射光 / 出射光开关与光线共用同一组开关）。
@@ -212,97 +195,4 @@ public static class SceneGeometry
         return Vector3.Dot(el.Pos - nearest.Pos, w) >= 0 ? 1 : -1;
     }
 
-    /// <summary>特征边：相邻三角面法线夹角 &gt; 30° 的边。</summary>
-    private static List<OutlineSegment> ExtractFeatureEdges(IEnumerable<MeshPart> meshes)
-    {
-        var faces = new Dictionary<string, (Vector3 A, Vector3 B, Vector3 Normal)>();
-        var sharp = new HashSet<string>();
-        var threshold = MathF.Cos(FeatureAngleDeg * MathF.PI / 180f);
-
-        foreach (var part in meshes)
-        {
-            var pos = part.Positions;
-            var idx = part.Indices;
-            for (int i = 0; i + 2 < idx.Length; i += 3)
-            {
-                int ia = (int)idx[i], ib = (int)idx[i + 1], ic = (int)idx[i + 2];
-                if ((uint)ia >= (uint)pos.Length || (uint)ib >= (uint)pos.Length || (uint)ic >= (uint)pos.Length)
-                    continue;
-                var a = pos[ia]; var b = pos[ib]; var c = pos[ic];
-                var n = Vector3.Cross(b - a, c - a);
-                if (n.LengthSquared() < 1e-12f) continue;
-                n = Vector3.Normalize(n);
-
-                foreach (var (p, q) in new[] { (a, b), (b, c), (c, a) })
-                {
-                    var key = EdgeKeyOf(p, q);
-                    if (faces.TryGetValue(key, out var other))
-                    {
-                        if (MathF.Abs(Vector3.Dot(n, other.Normal)) < threshold)
-                        {
-                            sharp.Add(key);
-                            faces.Remove(key);
-                        }
-                    }
-                    else
-                    {
-                        faces[key] = (p, q, n);
-                    }
-                }
-            }
-        }
-
-        var result = new List<OutlineSegment>(sharp.Count);
-        foreach (var key in sharp)
-        {
-            if (faces.TryGetValue(key, out var edge))
-                result.Add(new OutlineSegment(edge.A, edge.B));
-            // 已被移除的重复边用 key 还原端点（见下方 EdgeKeyOf 的自反性质）
-            else result.Add(new OutlineSegment(EdgeStart(key), EdgeEnd(key)));
-        }
-        return result;
-    }
-
-    private static Vector3 Quantize(Vector3 v) => new(
-        MathF.Round(v.X, 3), MathF.Round(v.Y, 3), MathF.Round(v.Z, 3));
-
-    private static string Format(Vector3 v) =>
-        $"{Quantize(v).X:0.000},{Quantize(v).Y:0.000},{Quantize(v).Z:0.000}";
-
-    private static string EdgeKeyOf(Vector3 p, Vector3 q)
-    {
-        var a = Format(p); var b = Format(q);
-        return string.CompareOrdinal(a, b) <= 0 ? a + "|" + b : b + "|" + a;
-    }
-
-    private static Vector3 EdgeStart(string key)
-    {
-        var s = key.AsSpan(0, key.IndexOf('|'));
-        var parts = s.ToString().Split(',');
-        return new Vector3(float.Parse(parts[0]), float.Parse(parts[1]), float.Parse(parts[2]));
-    }
-
-    private static Vector3 EdgeEnd(string key)
-    {
-        var s = key.AsSpan(key.IndexOf('|') + 1);
-        var parts = s.ToString().Split(',');
-        return new Vector3(float.Parse(parts[0]), float.Parse(parts[1]), float.Parse(parts[2]));
-    }
-
-    private static GroundRing BuildGroundRing(Vector3 center, IReadOnlyList<MeshPart> parts, bool dark)
-    {
-        float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
-        float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
-        foreach (var part in parts)
-            foreach (var p in part.Positions)
-            {
-                minX = MathF.Min(minX, p.X); maxX = MathF.Max(maxX, p.X);
-                minY = MathF.Min(minY, p.Y); maxY = MathF.Max(maxY, p.Y);
-            }
-        float radius = float.IsPositiveInfinity(minX)
-            ? 12f
-            : MathF.Max(maxX - minX, maxY - minY) * 0.5f + 6f;
-        return new GroundRing(new Vector3(center.X, center.Y, 0.8f), radius,
-            ScenePalette.Get("SelectionOutline", dark));
-    }
 }
