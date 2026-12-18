@@ -165,7 +165,9 @@ public sealed partial class MainPage
             string zip = Path.Combine(UpdateCacheDir, $"{info.TagName}-{asset.Name}");
             if (!(File.Exists(zip) && new FileInfo(zip).Length == asset.Size && asset.Size > 0))
             {
-                using var resp = await UpdateHttp.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                PortalFooter.Text = $"正在连接下载服务器（v{info.Version}）…";
+                using var headCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                using var resp = await UpdateHttp.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, headCts.Token);
                 resp.EnsureSuccessStatusCode();
                 long total = resp.Content.Headers.ContentLength ?? asset.Size;
                 await using var src = await resp.Content.ReadAsStreamAsync();
@@ -174,7 +176,8 @@ public sealed partial class MainPage
                 long done = 0;
                 int n;
                 int lastPct = -1;
-                while ((n = await src.ReadAsync(buf)) > 0)
+                // 单次读取 60 秒没动静就算超时（避免网络断了永远挂住）
+                while ((n = await src.ReadAsync(buf).AsTask().WaitAsync(TimeSpan.FromSeconds(60))) > 0)
                 {
                     await dst.WriteAsync(buf.AsMemory(0, n));
                     done += n;
