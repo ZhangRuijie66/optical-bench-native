@@ -777,6 +777,20 @@ public sealed partial class MainPage : Page
 
         if (p.Properties.IsRightButtonPressed || p.Properties.IsMiddleButtonPressed)
         {
+            // 右键点在可调螺丝 / 锁紧环 / 滑环上：逆时针拧（反向），不进入平移。
+            if (p.Properties.IsRightButtonPressed && PickAt(p.Position) is { } rightTag)
+            {
+                var (rightId, rightRole) = SplitPickTag(rightTag);
+                if (rightRole is not null && rightId is not null && _scene.FindPart(rightId) is { } rightPart)
+                {
+                    _mode = DragMode.None;
+                    Select(rightPart.Id);
+                    BeginAdjustHold(rightPart, rightRole, reverse: true);
+                    Viewport.ReleasePointerCapture(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
+            }
             _mode = DragMode.Pan;
             SetCursor(InputSystemCursorShape.SizeAll);
             e.Handled = true;
@@ -793,6 +807,20 @@ public sealed partial class MainPage : Page
             e.Handled = true;
             return;
         }
+
+        // 点微调螺丝 / 锁紧环 / 滑环（拾取标签形如 零件id#角色）：拧动它，不进入拖拽态。
+        var (hitId, role) = SplitPickTag(hit);
+        if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable)
+        {
+            _mode = DragMode.None;
+            Select(adjustable.Id);
+            // Shift + 左键 = 逆时针（反向拧），和右键等价
+            BeginAdjustHold(adjustable, role, reverse: IsModifierDown(VirtualKey.Shift));
+            Viewport.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            return;
+        }
+        hit = hitId ?? hit;
 
         // 点螺丝：拧入 / 拧出（不进入拖拽态）
         if (_scene.FindPart(hit) is { Kind: PartKind.Screw } screw)
@@ -897,6 +925,7 @@ public sealed partial class MainPage : Page
 
     private void Viewport_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        StopAdjustHold();
         if (_mode == DragMode.None) return;
         var p = e.GetCurrentPoint(Viewport).Position;
 
@@ -925,6 +954,22 @@ public sealed partial class MainPage : Page
     {
         int delta = e.GetCurrentPoint(Viewport).Properties.MouseWheelDelta;
         var pos = e.GetCurrentPoint(Viewport).Position;
+
+        // 滚轮悬停在可调螺丝 / 锁紧环 / 滑环上：上滚加一格、下滚减一格（不缩放视角）。
+        if (_ready && PickAt(pos) is { } wheelTag)
+        {
+            var (wheelId, wheelRole) = SplitPickTag(wheelTag);
+            if (wheelRole is not null && wheelId is not null && _scene.FindPart(wheelId) is { } wheelPart &&
+                PartAdjustments.TryGet(wheelPart, wheelRole, out var wheelDef))
+            {
+                double v = PartAdjustments.Nudge(wheelPart, wheelDef, delta > 0 ? 1 : -1);
+                _statusExtra = DescribeAdjust(wheelPart, wheelDef, v);
+                Refresh(true);
+                e.Handled = true;
+                return;
+            }
+        }
+
         float w = (float)Viewport.ActualWidth, h = (float)Viewport.ActualHeight;
         var before = CameraMath.ScreenToPlane(_camera, (float)pos.X, (float)pos.Y, w, h, _camera.Target.Z);
         _camera.Distance = (float)Math.Clamp(_camera.Distance * Math.Exp(-delta * 0.001), 200d, 12000d);
@@ -1046,7 +1091,22 @@ public sealed partial class MainPage : Page
             {
                 string? postId = part?.Kind == PartKind.Post ? part.Id : PostOfOptic(el);
                 if (postId is not null && _resolved is not null)
-                    AssemblyResolver.StepPostSlide(_scene, _resolved, postId, d);
+                {
+                    if (AssemblyResolver.IsPostLocked(_scene, postId))
+                    {
+                        _statusExtra = "接杆支架的锁紧螺丝拧着：先松开再调高度";
+                    }
+                    else if (part?.Kind == PartKind.Post)
+                    {
+                        // 直接调接杆：同轴的同伴一起走
+                        CoaxialAxis.StepPostSlide(_scene, _resolved, postId, d);
+                    }
+                    else if (el is not null && _resolved.Optic(el.Id)?.Traced == true)
+                    {
+                        // 调已装到接杆上的光学件高度：同轴联动
+                        CoaxialAxis.StepHeight(_scene, _resolved, el.Id, d);
+                    }
+                }
                 break;
             }
 

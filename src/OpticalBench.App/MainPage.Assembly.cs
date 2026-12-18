@@ -117,6 +117,7 @@ public sealed partial class MainPage
     private void TryAttach()
     {
         if (_dragId is null || _attachCandidateId is null) return;
+        var tracedBefore = TracedOpticIds();
 
         if (_dragIsPart)
         {
@@ -127,6 +128,7 @@ public sealed partial class MainPage
             {
                 AssemblyRules.Attach(child, parent);
                 _statusExtra = $"已把 {child.Name} 装到 {parent.Name} 上";
+                SnapNewlyTraced(tracedBefore);
             }
             else _statusExtra = reason ?? "装配失败";
             return;
@@ -139,8 +141,28 @@ public sealed partial class MainPage
         {
             AssemblyRules.MountOptic(el, mount);
             _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
+            SnapNewlyTraced(tracedBefore);
         }
         else _statusExtra = why ?? "装配失败";
+    }
+
+    /// <summary>当前参与追迹（已装到接杆上）的光学件 id 集合。</summary>
+    private HashSet<string> TracedOpticIds() =>
+        _resolved?.Optics.Values.Where(o => o.Traced).Select(o => o.Id).ToHashSet(StringComparer.Ordinal)
+        ?? new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>装配之后：新装到接杆上的光学件自动对齐到其余元件的共同光轴高度（同轴接杆）。</summary>
+    private void SnapNewlyTraced(HashSet<string> tracedBefore)
+    {
+        var resolved = AssemblyResolver.Resolve(_scene);
+        foreach (var optic in resolved.Optics.Values.Where(o => o.Traced && !tracedBefore.Contains(o.Id)).ToArray())
+        {
+            if (CoaxialAxis.SnapToCommonAxis(_scene, resolved, optic.Id))
+            {
+                _statusExtra += " · 已对齐到共同光轴";
+                resolved = AssemblyResolver.Resolve(_scene);
+            }
+        }
     }
 
     /// <summary>把选中的零件 / 光学件从装配体上拆下来，留在原地。</summary>
@@ -167,12 +189,102 @@ public sealed partial class MainPage
                 UpdateStatus();
                 return;
             }
-            AssemblyResolver.UnmountOptic(_scene, _resolved, el.Id);
+            if (!AssemblyResolver.UnmountOptic(_scene, _resolved, el.Id))
+            {
+                _statusExtra = $"{el.Name} 被锁紧环锁着：先松开镜架上的锁紧环";
+                UpdateStatus();
+                return;
+            }
             _statusExtra = $"已把 {el.Name} 从镜架里取出来";
         }
         else return;
 
         Refresh(true);
+    }
+
+    // ── 可调螺丝：单击转一格，按住连续转 ─────────────────────────────────────
+
+    /// <summary>把拾取标签切成（实体 id, 角色）："零件id#pitch" → (零件id, "pitch")；没有角色时 role 为 null。</summary>
+    private static (string? Id, string? Role) SplitPickTag(string? tag)
+    {
+        if (string.IsNullOrEmpty(tag)) return (null, null);
+        int i = tag.IndexOf('#');
+        return i < 0 ? (tag, null) : (tag[..i], tag[(i + 1)..]);
+    }
+
+    private DispatcherTimer? _adjustTimer;
+    private Part? _adjustPart;
+    private AdjustmentDef? _adjustDef;
+    private int _adjustSign = 1;
+    private readonly System.Diagnostics.Stopwatch _adjustClock = new();
+    private double _adjustNextAt;
+
+    /// <summary>
+    /// 按下一颗可调螺丝 / 锁紧环 / 滑环：立刻拧一格；按住超过 0.4 秒后连续拧。
+    /// 左键 = 顺时针（加），右键 / Shift+左键 = 逆时针（反向，减）；<paramref name="reverse"/> 为 true 时反向。
+    /// </summary>
+    private void BeginAdjustHold(Part part, string role, bool reverse = false)
+    {
+        if (!PartAdjustments.TryGet(part, role, out var def))
+        {
+            _statusExtra = $"{part.Name} 上没有这颗螺丝";
+            UpdateStatus();
+            return;
+        }
+
+        _adjustPart = part;
+        _adjustDef = def;
+        _adjustSign = reverse ? -1 : 1;
+        _adjustClock.Restart();
+        _adjustNextAt = 0.4;
+
+        if (_adjustTimer is null)
+        {
+            _adjustTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+            _adjustTimer.Tick += AdjustTimer_Tick;
+        }
+        _adjustTimer.Start();
+
+        double v = PartAdjustments.Nudge(part, def, _adjustSign);
+        _statusExtra = DescribeAdjust(part, def, v);
+        Refresh(false);
+    }
+
+    private void AdjustTimer_Tick(object? sender, object e)
+    {
+        if (_adjustPart is null || _adjustDef is null) { _adjustTimer?.Stop(); return; }
+        double t = _adjustClock.Elapsed.TotalSeconds;
+        if (t < _adjustNextAt) return;
+
+        double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, _adjustSign);
+        _adjustNextAt = t + 0.06;   // 约 16 格 / 秒
+        _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
+        Refresh(false);
+    }
+
+    /// <summary>松开：停掉连续拧，重建属性面板把数值刷新到位。</summary>
+    private void StopAdjustHold()
+    {
+        if (_adjustPart is null && _adjustTimer is null) return;
+        _adjustTimer?.Stop();
+        bool had = _adjustPart is not null;
+        _adjustPart = null;
+        _adjustDef = null;
+        if (had) Refresh(true);
+    }
+
+    private static string DescribeAdjust(Part part, AdjustmentDef def, double value)
+    {
+        if (def.Kind == AdjustmentKind.Toggle)
+        {
+            string word = def.Role switch
+            {
+                "lock" => value > 0.5 ? "锁紧（接杆高度锁定）" : "松开（接杆可调）",
+                _ => value > 0.5 ? "拧紧（光学件锁住）" : "松开（可取出光学件）",
+            };
+            return $"{def.Label}：{word}";
+        }
+        return $"{def.Label} {value.ToString("+0.00;-0.00;0.00", System.Globalization.CultureInfo.InvariantCulture)}{def.Unit}";
     }
 
     // ── 属性面板辅助 ────────────────────────────────────────────────────────

@@ -37,12 +37,12 @@ public static class PartMeshes
         if (state is null) return [];
 
         var parts = new List<MeshPart>();
-        void AddPart(MeshData data, MaterialSpec mat)
+        void AddPart(MeshData data, MaterialSpec mat, string? role = null)
         {
             if (data.VertexCount == 0 || data.Indices.Length == 0) return;
             parts.Add(new MeshPart
             {
-                Tag = part.Id,
+                Tag = role is null ? part.Id : part.Id + "#" + role,
                 Positions = data.Positions,
                 Normals = data.Normals,
                 Indices = data.Indices,
@@ -53,12 +53,12 @@ public static class PartMeshes
             });
         }
 
-        bool Official(string key, Func<MeshData, MeshData> transform, MaterialSpec? overrideMaterial = null)
+        bool Official(string key, Func<MeshData, MeshData> transform, MaterialSpec? overrideMaterial = null, string? role = null)
         {
             var m = OfficialModels.Get(key);
             if (m is null) return false;
             var data = transform(MeshData.FromArrays(m.Positions, m.Normals, m.Indices));
-            AddPart(data, overrideMaterial ?? MeshMaterials.Official(m.Material, isDark));
+            AddPart(data, overrideMaterial ?? MeshMaterials.Official(m.Material, isDark), role);
             return true;
         }
 
@@ -70,6 +70,7 @@ public static class PartMeshes
             {
                 if (!Official(part.ModelKey, d => d.BakeWorld(axis)))
                     MountMeshes.BuildProceduralStage((data, mat) => AddPart(data, mat), part.ModelKey, axis, isDark);
+                AddBaseKnobs(part, axis, isDark, (data, mat, role) => AddPart(data, mat, role));
                 break;
             }
 
@@ -83,6 +84,7 @@ public static class PartMeshes
                     AddPart(MeshPrimitives.Cylinder(15f, h, 32, new Vector3(0, 0, (float)state.BottomZ + h * 0.5f))
                         .BakeWorld(axis), MeshMaterials.Anodized(isDark));
                 }
+                AddHolderLockKnob(part, state, axis, isDark, (data, mat, role) => AddPart(data, mat, role));
                 break;
             }
 
@@ -125,7 +127,8 @@ public static class PartMeshes
             }
 
             case PartKind.Mount:
-                BuildMount(scene, part, state, isDark, back, AddPart, Official);
+                BuildMount(scene, part, state, isDark, back,
+                    (data, mat, role) => AddPart(data, mat, role), Official);
                 break;
 
             case PartKind.Clamp:
@@ -191,8 +194,8 @@ public static class PartMeshes
 
     /// <summary>镜架网格：按 <see cref="MountSpec.Style"/> 分支，几何口径逐条对应网站 buildMountMesh。</summary>
     private static void BuildMount(Scene scene, Part part, ResolvedPart state, bool isDark, int back,
-        Action<MeshData, MaterialSpec> addPart,
-        Func<string, Func<MeshData, MeshData>, MaterialSpec?, bool> official)
+        Action<MeshData, MaterialSpec, string?> addPart,
+        Func<string, Func<MeshData, MeshData>, MaterialSpec?, string?, bool> official)
     {
         var spec = MountSpecs.TryGet(part.ModelKey, out var s)
             ? s
@@ -205,7 +208,7 @@ public static class PartMeshes
         float r = MathF.Max(1f, (float)(dOpt * 0.5d));
         double lug = MountSpecs.LugOffset(spec, optic);
 
-        void Head(MeshData local, MaterialSpec mat) => addPart(local.Bake(basis), mat);
+        void Head(MeshData local, MaterialSpec mat) => addPart(local.Bake(basis), mat, null);
 
         void AddCollar(float rr, float zc = 0f)
         {
@@ -224,10 +227,12 @@ public static class PartMeshes
                 var (series, ringKey, bodyOd, length) = tube.Value;
                 float R = (float)bodyOd * 0.5f;
 
-                if (spec.ModelKey is not null && official(spec.ModelKey, d => d.Bake(basis), null))
+                if (spec.ModelKey is not null && official(spec.ModelKey, d => d.Bake(basis), null, null))
                 {
-                    // 官方套管 + 官方滑环（SM1RC / SM2RC，凸耳在 −Y 下方）
-                    if (!official(ringKey, d => d.Bake(basis), null))
+                    // 官方套管 + 官方滑环（SM1RC / SM2RC，凸耳在 −Y 下方）；滑环可点（角色 slide = 轴向调焦）
+                    double ringTurn = PartAdjustments.TryGet(part, "focus", out var focusDef)
+                        ? PartAdjustments.Value(part, focusDef) * 45d : 0d;
+                    if (!official(ringKey, d => d.RotateZ(ringTurn).Bake(basis), null, "slide"))
                         Head(MeshPrimitives.Box(14, 16, 10, new Vector3(0, -(R + 6), 0)),
                             MeshMaterials.Anodized(isDark));
                     break;
@@ -250,7 +255,7 @@ public static class PartMeshes
                 float lb;
                 if (plate is not null)
                 {
-                    official(cage.Key, d => d.Bake(basis), null);
+                    official(cage.Key, d => d.Bake(basis), null, null);
                     lb = plate.Bbox[1];
                 }
                 else
@@ -264,7 +269,7 @@ public static class PartMeshes
                 for (int sx = -1; sx <= 1; sx += 2)
                     for (int sy = -1; sy <= 1; sy += 2)
                     {
-                        if (!official(cage.RodKey, d => d.Translate(new Vector3(sx * sp, sy * sp, 0)).Bake(basis), null))
+                        if (!official(cage.RodKey, d => d.Translate(new Vector3(sx * sp, sy * sp, 0)).Bake(basis), null, null))
                             Head(MeshPrimitives.Cylinder((float)cage.RodDiameter * 0.5f, 50.8f, 16)
                                     .Translate(new Vector3(sx * sp, sy * sp, 0)),
                                 MeshMaterials.Steel(isDark));
@@ -285,26 +290,26 @@ public static class PartMeshes
                     var box = MeshPrimitives.Box(40, 40, 40);
                     addPart(isPrism ? box.RotateX(90).Bake(basis) : box.Bake(basis),
                         new MaterialSpec(MaterialKind.Anodized, MeshMaterials.Color("MountAnodized", isDark),
-                            0.25f, 0.5f, 0.6f));
+                            0.25f, 0.5f, 0.6f), null);
                 }
-                else official("C4W", pg, null);
+                else official("C4W", pg, null, null);
 
                 for (int sx = -1; sx <= 1; sx += 2)
                     for (int sy = -1; sy <= 1; sy += 2)
                     {
-                        if (!official("ER2", d => pg(d.Translate(new Vector3(sx * 15, sy * 15, 0))), null))
+                        if (!official("ER2", d => pg(d.Translate(new Vector3(sx * 15, sy * 15, 0))), null, null))
                         {
                             var rod = MeshPrimitives.Cylinder(3, 50.8f, 16)
                                 .Translate(new Vector3(sx * 15, sy * 15, 0));
                             addPart(isPrism ? rod.RotateX(90).Bake(basis) : rod.Bake(basis),
-                                MeshMaterials.Steel(isDark));
+                                MeshMaterials.Steel(isDark), null);
                         }
                     }
 
                 float cubeBottom = cube is not null ? cube.Bbox[1] : -32f;
                 var lugLocal = MeshPrimitives.Box(16, 20, 10, new Vector3(0, cubeBottom - 4 - 4, 0));
                 addPart(isPrism ? lugLocal.RotateX(90).Bake(basis) : lugLocal.Bake(basis),
-                    MeshMaterials.Anodized(isDark));
+                    MeshMaterials.Anodized(isDark), null);
                 break;
             }
 
@@ -316,7 +321,7 @@ public static class PartMeshes
                     AddCollar(r);
                     break;
                 }
-                official("KCB1", d => d.Bake(basis), null);
+                official("KCB1", d => d.Bake(basis), null, null);
                 // KCB1 两条正交笼轴在局部 (X+Z)/√2 与 (−X+Z)/√2，各穿 4 根 ER2
                 float s2 = MathF.Sqrt(0.5f);
                 foreach (var (dx, dz) in new[] { (s2, s2), (-s2, s2) })
@@ -329,7 +334,7 @@ public static class PartMeshes
                             var y = sa * 15;
                             var z = sb * 15 * pz2;
                             if (!official("ER2", d => d.RotateY(MathF.Atan2(dx, dz) * 180f / MathF.PI)
-                                    .Translate(new Vector3(x, y, z)).Bake(basis), null))
+                                    .Translate(new Vector3(x, y, z)).Bake(basis), null, null))
                             {
                                 var rod = MeshPrimitives.Cylinder(3, 50.8f, 16)
                                     .RotateY(MathF.Atan2(dx, dz) * 180f / MathF.PI)
@@ -338,6 +343,7 @@ public static class PartMeshes
                             }
                         }
                 }
+                AddMountKnobs(part, "KCB1", basis, isDark, addPart);
                 break;
             }
 
@@ -347,7 +353,7 @@ public static class PartMeshes
                 var km = OfficialModels.Get(key);
                 if (km is not null)
                 {
-                    official(key, d => (back < 0 ? d.RotateY(180) : d).Bake(basis), null);
+                    official(key, d => (back < 0 ? d.RotateY(180) : d).Bake(basis), null, null);
                 }
                 else
                 {
@@ -366,6 +372,7 @@ public static class PartMeshes
                     Head(MeshPrimitives.Box(16, 22, 12, new Vector3(0, -(r + 17), back * 4)),
                         MeshMaterials.Anodized(isDark));
                 }
+                AddMountKnobs(part, key, basis, isDark, addPart);
                 break;
             }
 
@@ -402,10 +409,128 @@ public static class PartMeshes
             default: // lmr 透镜安装座
             {
                 var key = spec.ModelKey ?? (dOpt > 27 ? "LMR2" : "LMR1");
-                if (!official(key, d => d.Bake(basis), null)) AddCollar(r);
+                if (!official(key, d => d.Bake(basis), null, null)) AddCollar(r);
+                AddRetainingRing(part, key, basis, isDark, addPart);
                 break;
             }
         }
+    }
+
+    // ── 可调螺丝 / 锁紧环 / 滑环的网格（可点；Tag = 零件id#角色） ──────────────
+
+    /// <summary>一颗可点的螺丝旋钮：带两端槽口的圆柱，绕自身轴转 <paramref name="turnDeg"/> 度。</summary>
+    private static MeshData KnobMesh(Vector3 center, char axis, float radius, float length, double turnDeg)
+    {
+        var b = new MeshBuilder();
+        b.Add(MeshPrimitives.Cylinder(radius, length, 22));
+        var slot = MeshPrimitives.Box(radius * 1.6f, radius * 0.30f, 0.9f);
+        b.Add(slot.Translate(new Vector3(0, 0, length * 0.5f + 0.15f)));
+        b.Add(slot.Translate(new Vector3(0, 0, -length * 0.5f - 0.15f)));
+        var mesh = b.Build().RotateZ(turnDeg);
+        mesh = axis switch
+        {
+            'x' => mesh.RotateY(90),
+            'y' => mesh.RotateX(90),
+            _ => mesh,
+        };
+        return mesh.Translate(center);
+    }
+
+    private readonly record struct KnobDef(string Role, Vector3 Center, char Axis, float Radius, float Length);
+
+    /// <summary>
+    /// 运动学调整架上的两颗螺丝（位置按官方模型网格量出来的真实旋钮位置）：
+    /// 上面那颗（y 大）调俯仰 pitch，下面/对角那颗（y 小）调偏摆 yaw——每颗只管自己的自由度。
+    /// </summary>
+    private static IReadOnlyList<KnobDef> MountKnobs(string modelKey) => modelKey switch
+    {
+        "KM100" =>
+        [
+            new("pitch", new Vector3(-19.1f, 18.7f, 36.3f), 'z', 7.3f, 8.6f),
+            new("yaw", new Vector3(18.7f, -19.0f, 36.2f), 'z', 7.3f, 8.6f),
+        ],
+        "KM200" =>
+        [
+            new("pitch", new Vector3(31.8f, 30.5f, 37.4f), 'z', 8.7f, 12f),
+            new("yaw", new Vector3(-30.5f, -31.8f, 37.8f), 'z', 8.7f, 12f),
+        ],
+        "KCB1" =>
+        [
+            new("pitch", new Vector3(-15.2f, 16.5f, -13.5f), 'z', 6.3f, 11f),
+            new("yaw", new Vector3(15.2f, -16.5f, -13.5f), 'z', 6.3f, 11f),
+        ],
+        _ => [],
+    };
+
+    /// <summary>底座 / 位移台上的调节螺丝位置（局部系 = 世界系）：DT12XY 的 X / Y 千分尺、RP005 的旋转旋钮。</summary>
+    private static IReadOnlyList<KnobDef> BaseKnobs(string modelKey) => modelKey switch
+    {
+        "DT12XY" =>
+        [
+            new("x", new Vector3(29.6f, 0f, 28.5f), 'x', 5.1f, 9f),     // X 千分尺：沿 +X 顶出
+            new("y", new Vector3(0f, 29.6f, 13.1f), 'y', 5.1f, 9f),     // Y 千分尺：沿 +Y 顶出
+        ],
+        "RP005" =>
+        [
+            new("rot", new Vector3(0f, -17.0f, 8.3f), 'y', 5.6f, 8f),   // 旋转微调旋钮：−Y 侧
+        ],
+        _ => [],
+    };
+
+    private static double TurnOf(Part part, string role, double degPerUnit)
+    {
+        if (!PartAdjustments.TryGet(part, role, out var def)) return 0d;
+        return PartAdjustments.Value(part, def) * degPerUnit;
+    }
+
+    private static void AddMountKnobs(Part part, string modelKey, ElementBasis basis, bool isDark,
+        Action<MeshData, MaterialSpec, string?> addPart)
+    {
+        foreach (var k in MountKnobs(modelKey))
+        {
+            // 每 1° 对应旋钮视觉上转 60°：±4° → 最多 ±240°
+            var mesh = KnobMesh(k.Center, k.Axis, k.Radius, k.Length, TurnOf(part, k.Role, 60d)).Bake(basis);
+            addPart(mesh, MeshMaterials.Brass(isDark), k.Role);
+        }
+    }
+
+    private static void AddBaseKnobs(Part part, Vector3 axis, bool isDark,
+        Action<MeshData, MaterialSpec, string?> addPart)
+    {
+        foreach (var k in BaseKnobs(part.ModelKey))
+        {
+            double perUnit = k.Role == "rot" ? 24d : 240d;   // 旋转台 15° → 360°；位移台 1 mm → 240°
+            var mesh = KnobMesh(k.Center, k.Axis, k.Radius, k.Length, TurnOf(part, k.Role, perUnit)).BakeWorld(axis);
+            addPart(mesh, MeshMaterials.Brass(isDark), k.Role);
+        }
+    }
+
+    /// <summary>接杆支架 −Y 侧的锁紧手拧螺丝：拧紧时槽口朝上，松开时转开 35°。</summary>
+    private static void AddHolderLockKnob(Part part, ResolvedPart state, Vector3 axis, bool isDark,
+        Action<MeshData, MaterialSpec, string?> addPart)
+    {
+        if (part.Kind != PartKind.Holder) return;
+        double h = state.TopZ - state.BottomZ;
+        var mesh = KnobMesh(new Vector3(0f, -18.2f, (float)(h - 12.7)), 'y', 7.2f, 9f,
+                TurnOf(part, "lock", 35d))
+            .BakeWorld(axis + new Vector3(0, 0, (float)state.BottomZ));
+        addPart(mesh, MeshMaterials.Steel(isDark), "lock");
+    }
+
+    /// <summary>透镜安装座（LMR1 / LMR2）正面的锁紧环：默认拧紧，点一下松开（缺口转开 35°）。</summary>
+    private static void AddRetainingRing(Part part, string modelKey, ElementBasis basis, bool isDark,
+        Action<MeshData, MaterialSpec, string?> addPart)
+    {
+        if (part.Kind != PartKind.Mount) return;
+        float major = modelKey == "LMR2" ? 25.4f : 12.7f;
+        float minor = modelKey == "LMR2" ? 1.7f : 1.4f;
+        float front = (OfficialModels.Has(modelKey) ? OfficialModels.Get(modelKey)!.Bbox[5] : 5.1f) + 0.4f;
+        double turn = PartAdjustments.TryGet(part, "ring", out var def) && PartAdjustments.Value(part, def) < 0.5
+            ? 35d : 0d;
+        var b = new MeshBuilder();
+        b.Add(MeshPrimitives.Torus(major, minor, 8, 48).Translate(new Vector3(0, 0, front)));
+        b.Add(MeshPrimitives.Box(3.6f, 1.8f, 1.6f, new Vector3(major, 0, front)));   // 扳手位：看得出是否转动
+        addPart(b.Build().RotateZ(turn).Bake(basis), MeshMaterials.Steel(isDark), "ring");
     }
 
     /// <summary>把一组网格整体抬到刚好落在桌面上（最低点 z = 0），返回新的列表。</summary>

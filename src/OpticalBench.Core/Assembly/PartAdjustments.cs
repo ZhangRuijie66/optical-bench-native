@@ -1,0 +1,208 @@
+using OpticalBench.Core.Catalog;
+using OpticalBench.Core.Model;
+
+namespace OpticalBench.Core.Assembly;
+
+/// <summary>可调件的螺丝类型：连续量（拧一格变一点）还是开关量（锁紧 / 松开）。</summary>
+public enum AdjustmentKind
+{
+    /// <summary>连续量：每次拧动按 <see cref="AdjustmentDef.Step"/> 变化，钳制在 [Min, Max]。</summary>
+    Continuous,
+
+    /// <summary>开关量：0 = 松开，1 = 锁紧（参数里存 bool）。</summary>
+    Toggle,
+}
+
+/// <summary>
+/// 一颗可点的微调螺丝 / 锁紧环 / 滑环。
+/// </summary>
+/// <param name="Role">角色键：拾取标签后缀（<c>零件id#角色</c>）与参数控制都用它</param>
+/// <param name="Label">界面文案</param>
+/// <param name="ParamKey">存在 <see cref="Part.Params"/> 里的键</param>
+/// <param name="Min">最小值</param>
+/// <param name="Max">最大值</param>
+/// <param name="Step">点一下的步长（Toggle 忽略）</param>
+/// <param name="Unit">单位（Toggle 为空）</param>
+/// <param name="Kind">类型</param>
+/// <param name="Default">出厂值（连续量 0；锁紧环默认拧紧 = 1，支架锁紧螺丝默认松开 = 0）</param>
+public sealed record AdjustmentDef(
+    string Role, string Label, string ParamKey,
+    double Min, double Max, double Step, string Unit,
+    AdjustmentKind Kind = AdjustmentKind.Continuous,
+    double Default = 0d);
+
+/// <summary>
+/// 「哪些零件有哪些可调螺丝」的单一规格表 + 读写 / 拧动 / 复位。
+/// <para>
+/// 覆盖四类可调件：运动学调整架（KM100 / KM200 / KCB1 俯仰 + 偏摆）、位移台 / 旋转台
+/// （DT12XY 的 X/Y 千分尺、RP005 的旋转微调）、接杆支架的锁紧螺丝（锁住接杆高度）、
+/// 透镜座的锁紧环与透镜套管的滑环（轴向调焦）。
+/// 数值存在 <see cref="Part.Params"/> 里，随存档走；解析器按它们算位姿，几何层按它们画螺丝状态。
+/// </para>
+/// </summary>
+public static class PartAdjustments
+{
+    public const double KinematicRangeDeg = 4d;
+    public const double KinematicStepDeg = 0.1d;
+    public const double StageRangeMm = 3d;
+    public const double StageStepMm = 0.05d;
+    public const double RotRangeDeg = 15d;
+    public const double RotStepDeg = 0.1d;
+    public const double FocusRangeMm = 8d;
+    public const double FocusStepMm = 0.05d;
+
+    private static readonly AdjustmentDef[] None = [];
+
+    private static readonly AdjustmentDef[] Kinematic =
+    [
+        new("pitch", "俯仰螺丝", "adjPitch", -KinematicRangeDeg, KinematicRangeDeg, KinematicStepDeg, "°"),
+        new("yaw", "偏摆螺丝", "adjYaw", -KinematicRangeDeg, KinematicRangeDeg, KinematicStepDeg, "°"),
+    ];
+
+    private static readonly AdjustmentDef[] Focus =
+    [
+        new("focus", "滑环 · 轴向调焦", "adjAxial", -FocusRangeMm, FocusRangeMm, FocusStepMm, "mm"),
+    ];
+
+    private static readonly AdjustmentDef[] RingLock =
+    [
+        new("ring", "锁紧环", "ringLocked", 0, 1, 1, "", AdjustmentKind.Toggle, 1),
+    ];
+
+    private static readonly AdjustmentDef[] StageXY =
+    [
+        new("x", "X 千分尺", "adjX", -StageRangeMm, StageRangeMm, StageStepMm, "mm"),
+        new("y", "Y 千分尺", "adjY", -StageRangeMm, StageRangeMm, StageStepMm, "mm"),
+    ];
+
+    private static readonly AdjustmentDef[] StageRot =
+    [
+        new("rot", "旋转微调", "adjRot", -RotRangeDeg, RotRangeDeg, RotStepDeg, "°"),
+    ];
+
+    private static readonly AdjustmentDef[] HolderLock =
+    [
+        new("lock", "锁紧螺丝", "locked", 0, 1, 1, "", AdjustmentKind.Toggle, 0),
+    ];
+
+    /// <summary>某型号零件上有哪些可点的螺丝（没有则为空）。</summary>
+    public static IReadOnlyList<AdjustmentDef> For(PartKind kind, string modelKey)
+    {
+        switch (kind)
+        {
+            case PartKind.Mount:
+                if (!MountSpecs.TryGet(modelKey, out var spec)) return None;
+                return spec.Style switch
+                {
+                    "km" or "kcb1" => Kinematic,
+                    "tube" => Focus,
+                    "lmr" => RingLock,
+                    _ => None,
+                };
+
+            case PartKind.Base:
+                return modelKey switch
+                {
+                    "DT12XY" => StageXY,
+                    "RP005" => StageRot,
+                    _ => None,
+                };
+
+            case PartKind.Holder:
+                return HolderLock;
+
+            default:
+                return None;
+        }
+    }
+
+    public static IReadOnlyList<AdjustmentDef> For(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        return For(part.Kind, part.ModelKey);
+    }
+
+    /// <summary>按角色找这个零件上的某颗螺丝。</summary>
+    public static bool TryGet(Part part, string role, out AdjustmentDef def)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        foreach (var d in For(part))
+        {
+            if (string.Equals(d.Role, role, StringComparison.Ordinal))
+            {
+                def = d;
+                return true;
+            }
+        }
+        def = null!;
+        return false;
+    }
+
+    /// <summary>当前值（连续量 mm / °；开关量 0 / 1），没设过取默认值。</summary>
+    public static double Value(Part part, AdjustmentDef def)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(def);
+        if (def.Kind == AdjustmentKind.Toggle)
+            return part.GetBool(def.ParamKey, def.Default > 0.5) ? 1d : 0d;
+        double v = part.GetDouble(def.ParamKey, def.Default);
+        return double.IsFinite(v) ? Math.Clamp(v, def.Min, def.Max) : def.Default;
+    }
+
+    /// <summary>写一个值（钳制到范围），返回实际生效值。</summary>
+    public static double Set(Part part, AdjustmentDef def, double value)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(def);
+        if (def.Kind == AdjustmentKind.Toggle)
+        {
+            bool on = value > 0.5;
+            part.Params.Set(def.ParamKey, on);
+            return on ? 1d : 0d;
+        }
+        double v = Math.Clamp(value, def.Min, def.Max);
+        part.Params.Set(def.ParamKey, v);
+        return v;
+    }
+
+    /// <summary>拧一格（<paramref name="steps"/> 可正可负）：返回拧完后的值。</summary>
+    public static double Nudge(Part part, AdjustmentDef def, int steps = 1)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(def);
+        if (def.Kind == AdjustmentKind.Toggle)
+        {
+            bool on = part.GetBool(def.ParamKey, def.Default > 0.5);
+            bool flipped = steps % 2 != 0 ? !on : on;
+            part.Params.Set(def.ParamKey, flipped);
+            return flipped ? 1d : 0d;
+        }
+        double current = Value(part, def);
+        // 步长是十进制小数（0.1 / 0.05），四舍五入到 1e-4 避免 0.1+0.2 这类浮点毛刺。
+        double next = Math.Clamp(Math.Round(current + def.Step * steps, 4), def.Min, def.Max);
+        part.Params.Set(def.ParamKey, next);
+        return next;
+    }
+
+    /// <summary>把一颗螺丝复位到出厂值。</summary>
+    public static void Reset(Part part, AdjustmentDef def)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(def);
+        Set(part, def, def.Default);
+    }
+
+    /// <summary>复位这个零件上的全部螺丝。</summary>
+    public static void ResetAll(Part part)
+    {
+        foreach (var def in For(part)) Set(part, def, def.Default);
+    }
+
+    /// <summary>这个零件上有没有任何螺丝被拧过（非出厂值）。</summary>
+    public static bool IsModified(Part part)
+    {
+        foreach (var def in For(part))
+            if (Math.Abs(Value(part, def) - def.Default) > 1e-9) return true;
+        return false;
+    }
+}

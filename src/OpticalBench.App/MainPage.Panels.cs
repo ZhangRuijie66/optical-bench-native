@@ -326,12 +326,16 @@ public sealed partial class MainPage
         if (part.Kind == PartKind.Post && state is not null && part.ParentId is not null)
         {
             PropsHost.Children.Add(GroupHeader("高度"));
+            bool locked = AssemblyResolver.IsPostLocked(_scene, part.Id);
             AddNumber(PropsHost, "插入深度", state.Slide, "mm", 1, state.SlideMin, state.SlideMax, v =>
             {
-                part.Params.Set("slide", v);
+                if (locked) return;
+                CoaxialAxis.SetPostSlide(_scene, _resolved!, part.Id, v);   // 同轴的同伴一起动
                 Refresh(false);
             });
-            NoteLine($"可调 {state.SlideMin:0.0}–{state.SlideMax:0.0} mm（接杆在支架内滑动）");
+            NoteLine(locked
+                ? "支架的锁紧螺丝拧着：先松开才能调高度"
+                : $"可调 {state.SlideMin:0.0}–{state.SlideMax:0.0} mm（接杆在支架内滑动，同轴的接杆一起等高）");
         }
 
         if (part.Kind == PartKind.Mount && state is not null && state.OpticId is null)
@@ -365,6 +369,8 @@ public sealed partial class MainPage
             else
                 NoteLine("先把螺丝拖到压块上，再点它拧入");
         }
+
+        AddAdjustSection(part);
 
         // 装配关系
         PropsHost.Children.Add(GroupHeader("装配"));
@@ -417,8 +423,99 @@ public sealed partial class MainPage
             }
             AssemblyRules.Attach(part, target);
             _statusExtra = $"已把 {part.Name} 装到 {target.Name} 上";
+            SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
         });
+    }
+
+    /// <summary>
+    /// 螺丝微调区：列出这个零件上的每颗可调螺丝（各管一个自由度），给 −/＋ 步进按钮与「归零」。
+    /// 和在 3D 里点螺丝拧是同一套逻辑（单击一格、按住连续）。
+    /// </summary>
+    private void AddAdjustSection(Part part)
+    {
+        var defs = PartAdjustments.For(part);
+        if (defs.Count == 0) return;
+
+        PropsHost.Children.Add(GroupHeader("螺丝微调"));
+        foreach (var def in defs)
+        {
+            double value = PartAdjustments.Value(part, def);
+            var row = FieldRow(def.Label);
+
+            if (def.Kind == AdjustmentKind.Toggle)
+            {
+                string state = def.Role switch
+                {
+                    "lock" => value > 0.5 ? "锁紧（高度锁定）" : "松开（可调高度）",
+                    _ => value > 0.5 ? "拧紧（光学件锁住）" : "松开（可取出）",
+                };
+                var btn = new Button
+                {
+                    Content = state,
+                    FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+                    Padding = new Thickness((double)App.Current.Resources["ObSpacingXS"], 2,
+                        (double)App.Current.Resources["ObSpacingXS"], 2),
+                };
+                AutomationProperties.SetName(btn, $"{def.Label}：{state}");
+                btn.Click += (_, _) => ApplyAdjust(part, def, 1);
+                row.Children.Add(btn);
+            }
+            else
+            {
+                var minus = SmallStepButton("−", $"{def.Label} 减一格", () => ApplyAdjust(part, def, -1));
+                var plus = SmallStepButton("＋", $"{def.Label} 加一格", () => ApplyAdjust(part, def, 1));
+                row.Children.Add(minus);
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"{value.ToString("0.00", CultureInfo.InvariantCulture)}{def.Unit}",
+                    Width = 62,
+                    TextAlignment = TextAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontFamily = (FontFamily)App.Current.Resources["ObNumericFont"],
+                    FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+                    Foreground = Math.Abs(value - def.Default) > 1e-9
+                        ? TBrush("ObBrandForeground1")
+                        : TBrush("ObNeutralForeground2"),
+                });
+                row.Children.Add(plus);
+                var reset = SmallStepButton("归零", $"{def.Label} 归零", () =>
+                {
+                    PartAdjustments.Reset(part, def);
+                    _statusExtra = DescribeAdjust(part, def, PartAdjustments.Value(part, def));
+                    Refresh(true);
+                });
+                reset.Margin = new Thickness((double)App.Current.Resources["ObSpacingXS"], 0, 0, 0);
+                row.Children.Add(reset);
+                NoteLine($"{def.Label}：每格 {def.Step:0.##}{def.Unit}，量程 ±{(def.Max - def.Min) / 2:0.##}{def.Unit}");
+            }
+            PropsHost.Children.Add(row);
+        }
+        NoteLine("在 3D 里点螺丝也能拧：左键顺时针（＋）、右键或 Shift+左键逆时针（−），按住连续转；滚轮上滚加、下滚减");
+    }
+
+    private Button SmallStepButton(string text, string name, Action onClick)
+    {
+        var b = new Button
+        {
+            Content = text,
+            MinWidth = 0,
+            Width = text.Length > 1 ? 44 : 28,
+            Height = 26,
+            Padding = new Thickness(0),
+            FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+        };
+        AutomationProperties.SetName(b, name);
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    /// <summary>面板上拧一格（与在 3D 里点螺丝同一个入口）。</summary>
+    private void ApplyAdjust(Part part, AdjustmentDef def, int steps)
+    {
+        double value = PartAdjustments.Nudge(part, def, steps);
+        _statusExtra = DescribeAdjust(part, def, value);
+        Refresh(true);
     }
 
     /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗。</summary>
@@ -522,12 +619,17 @@ public sealed partial class MainPage
         var range = AssemblyResolver.OpticHeightRange(_scene, _resolved, el.Id);
         if (range is null) return;
 
+        string? postId = PostOfOptic(el);
+        bool locked = postId is not null && AssemblyResolver.IsPostLocked(_scene, postId);
         AddNumber(PropsHost, "高度", el.Pos.Z, "mm", 1, range.Value.Min, range.Value.Max, v =>
         {
-            AssemblyResolver.SetOpticHeight(_scene, _resolved!, el.Id, v);
+            if (locked) return;
+            CoaxialAxis.SetHeight(_scene, _resolved!, el.Id, v);   // 同轴的接杆一起等高
             Refresh(false);
         });
-        NoteLine($"可调 {range.Value.Min:0.0}–{range.Value.Max:0.0} mm（接杆在支架内滑动）");
+        NoteLine(locked
+            ? "接杆支架的锁紧螺丝拧着：先松开才能调高度"
+            : $"可调 {range.Value.Min:0.0}–{range.Value.Max:0.0} mm（接杆在支架内滑动，同轴的接杆一起等高）");
     }
 
     /// <summary>把光学件装进指定镜架（与拖放等价）。</summary>
@@ -561,6 +663,7 @@ public sealed partial class MainPage
             }
             AssemblyRules.MountOptic(el, mount);
             _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
+            SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
         });
     }

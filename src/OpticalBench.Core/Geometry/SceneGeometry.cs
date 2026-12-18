@@ -101,8 +101,16 @@ public static class SceneGeometry
             IReadOnlyList<MeshPart> bodies;
             if (state?.Mounted == true)
             {
-                int back = ResolveBackSide(el, options, resolved.TraceScene);
-                bodies = ElementMeshes.Build(el, options.IsDark, back, texture);
+                // 装进镜架的元件按解析出的位姿画：镜架微调螺丝（俯仰 / 偏摆）、旋转台、滑环调焦都体现在这里面，
+                // 而 el 自己存的仍是标称位姿（用户设的 + 螺丝增量）。
+                var posed = el.Clone();
+                posed.Pos = state.Pos;
+                posed.Yaw = state.Yaw;
+                posed.Pitch = state.Pitch;
+                posed.Roll = state.Roll;
+                posed.FaceBase = state.FaceBase;
+                int back = ResolveBackSide(posed, options, resolved.TraceScene);
+                bodies = ElementMeshes.Build(posed, options.IsDark, back, texture);
             }
             else
             {

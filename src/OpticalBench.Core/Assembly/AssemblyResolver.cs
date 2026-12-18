@@ -121,17 +121,26 @@ public static class AssemblyResolver
             bool mounted = mountState is not null;
             bool traced = mounted && mountState!.OnPost;
             Vector3 pos = mounted ? mountState!.Center : el.Pos;
+            // 装进镜架后朝向跟着镜架走：镜架的微调螺丝（俯仰 / 偏摆）与底座旋转台都体现在这里。
+            double yaw = mounted ? mountState!.Yaw : el.Yaw;
+            double pitch = mounted ? mountState!.Pitch : el.Pitch;
+            double roll = mounted ? mountState!.Roll : el.Roll;
+            bool faceBase = mounted ? mountState!.FaceBase : el.FaceBase;
 
             if (mounted) el.Pos = pos;   // 位置是派生量：回写，保证追迹 / 界面 / 存档看到同一个值
 
             optics[el.Id] = new ResolvedOptic(
-                el.Id, mounted, traced, pos, el.Yaw, el.Pitch, el.Roll, el.FaceBase,
+                el.Id, mounted, traced, pos, yaw, pitch, roll, faceBase,
                 mounted ? mount!.Id : null);
 
             if (traced)
             {
                 var clone = el.Clone();
                 clone.Pos = pos;
+                clone.Yaw = yaw;
+                clone.Pitch = pitch;
+                clone.Roll = roll;
+                clone.FaceBase = faceBase;
                 traceScene.Elements.Add(clone);
             }
         }
@@ -177,8 +186,10 @@ public static class AssemblyResolver
             case PartKind.Base:
             {
                 double h = BaseHeight(part.ModelKey);
+                // DT12XY 位移台：载物面相对底座平移，立在它上面的一切（套筒 → 接杆 → 镜架 → 光学件）跟着走。
+                var stageAxis = axis + StageOffset(part);
                 return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
-                    axis, 0d, h, axis, 0, 0, 0, true, 0, 0, 0, null, false);
+                    stageAxis, 0d, h, stageAxis, 0, 0, 0, true, 0, 0, 0, null, false);
             }
 
             case PartKind.Holder:
@@ -206,14 +217,17 @@ public static class AssemblyResolver
                 double pitch = optic?.Pitch ?? 0d;
                 double roll = optic?.Roll ?? 0d;
                 bool faceBase = optic?.FaceBase ?? true;
+                yaw += InheritedYaw(scene, part);
+                if (optic is not null) ApplyMountScrews(part, ref yaw, ref pitch);
+                double axial = optic is null ? 0d : AxialShift(part);
 
                 double bottom = MountSpecs.BottomOffset(spec, optic);
                 double lug = MountSpecs.LugOffset(spec, optic);
                 var probe = ElementBasis.Of(Vector3.Zero, yaw, pitch, roll, faceBase);
                 var center = new Vector3(
-                    axis.X - probe.W.X * (float)lug,
-                    axis.Y - probe.W.Y * (float)lug,
-                    (float)-bottom);
+                    axis.X - probe.W.X * (float)lug + probe.W.X * (float)axial,
+                    axis.Y - probe.W.Y * (float)lug + probe.W.Y * (float)axial,
+                    (float)-bottom + probe.W.Z * (float)axial);
 
                 return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
                     axis, 0d, center.Z, center,
@@ -275,15 +289,18 @@ public static class AssemblyResolver
                 double pitch = optic?.Pitch ?? 0d;
                 double roll = optic?.Roll ?? 0d;
                 bool faceBase = optic?.FaceBase ?? true;
+                yaw += InheritedYaw(scene, part);
+                if (optic is not null) ApplyMountScrews(part, ref yaw, ref pitch);
+                double axial = optic is null ? 0d : AxialShift(part);
 
                 double bottom = MountSpecs.BottomOffset(spec, optic);
                 double lug = MountSpecs.LugOffset(spec, optic);
                 var probe = ElementBasis.Of(Vector3.Zero, yaw, pitch, roll, faceBase);
                 double postTop = parentState.TopZ;
                 var center = new Vector3(
-                    axis.X - probe.W.X * (float)lug,
-                    axis.Y - probe.W.Y * (float)lug,
-                    (float)(postTop - bottom));
+                    axis.X - probe.W.X * (float)lug + probe.W.X * (float)axial,
+                    axis.Y - probe.W.Y * (float)lug + probe.W.Y * (float)axial,
+                    (float)(postTop - bottom) + probe.W.Z * (float)axial);
 
                 bool onPost = parent.Kind == PartKind.Post;
                 return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
@@ -300,6 +317,47 @@ public static class AssemblyResolver
                 return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
                     axis, 0d, 12d, axis, 0, 0, 0, true, 0, 0, 0, null, false);
         }
+    }
+
+    // ── 可调螺丝对位姿的作用（每颗螺丝只管自己的那个自由度） ─────────────────
+
+    /// <summary>DT12XY 的 X / Y 千分尺：载物面相对底座的水平平移（mm）。</summary>
+    private static Vector3 StageOffset(Part basePart)
+    {
+        if (basePart.Kind != PartKind.Base) return Vector3.Zero;
+        double dx = PartAdjustments.TryGet(basePart, "x", out var dxDef) ? PartAdjustments.Value(basePart, dxDef) : 0d;
+        double dy = PartAdjustments.TryGet(basePart, "y", out var dyDef) ? PartAdjustments.Value(basePart, dyDef) : 0d;
+        return new Vector3((float)dx, (float)dy, 0f);
+    }
+
+    /// <summary>
+    /// 运动学调整架的两颗螺丝：各自只动一个自由度——
+    /// 俯仰螺丝改 pitch（绕水平轴），偏摆螺丝改 yaw（绕竖直轴）。
+    /// </summary>
+    private static void ApplyMountScrews(Part mount, ref double yaw, ref double pitch)
+    {
+        if (PartAdjustments.TryGet(mount, "yaw", out var yawDef)) yaw += PartAdjustments.Value(mount, yawDef);
+        if (PartAdjustments.TryGet(mount, "pitch", out var pitchDef)) pitch += PartAdjustments.Value(mount, pitchDef);
+    }
+
+    /// <summary>透镜套管滑环（SM1RC / SM2RC）拧动带来的轴向位移（mm，沿光轴 W 平移光学件）。</summary>
+    private static double AxialShift(Part mount) =>
+        PartAdjustments.TryGet(mount, "focus", out var def) ? PartAdjustments.Value(mount, def) : 0d;
+
+    /// <summary>底座旋转台（RP005）的旋转微调：沿装配链向上累加的朝向增量（度）。</summary>
+    private static double InheritedYaw(Scene scene, Part part)
+    {
+        double sum = 0d;
+        var cur = part.ParentId is null ? null : scene.FindPart(part.ParentId);
+        int guard = 0;
+        while (cur is not null && guard++ < 16)
+        {
+            if (cur.Kind == PartKind.Base && string.Equals(cur.ModelKey, "RP005", StringComparison.Ordinal) &&
+                PartAdjustments.TryGet(cur, "rot", out var def))
+                sum += PartAdjustments.Value(cur, def);
+            cur = cur.ParentId is null ? null : scene.FindPart(cur.ParentId);
+        }
+        return sum;
     }
 
     // ── 拖放装配：找最近的兼容目标 ────────────────────────────────────────────
@@ -389,17 +447,42 @@ public static class AssemblyResolver
         AssemblyRules.Detach(part);
     }
 
-    /// <summary>把光学件从镜架里取出来并留在原地。</summary>
-    public static void UnmountOptic(Scene scene, ResolvedScene resolved, string elementId)
+    /// <summary>
+    /// 把光学件从镜架里取出来并留在原地。
+    /// 镜架的锁紧环拧着（<c>ringLocked</c>，默认拧紧）时取不出来，返回 false。
+    /// </summary>
+    public static bool UnmountOptic(Scene scene, ResolvedScene resolved, string elementId)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(resolved);
 
         var element = scene.FindById(elementId);
-        if (element is null || element.MountPartId is null) return;
+        if (element is null || element.MountPartId is null) return false;
+        if (IsOpticLocked(scene, elementId)) return false;
         var state = resolved.Optic(elementId);
         if (state is not null) element.Pos = state.Pos;
         AssemblyRules.UnmountOptic(element);
+        return true;
+    }
+
+    /// <summary>这个光学件是不是被镜架的锁紧环锁住了（锁着就不能从镜架里取出来）。</summary>
+    public static bool IsOpticLocked(Scene scene, string elementId)
+    {
+        var element = scene.FindById(elementId);
+        if (element?.MountPartId is null) return false;
+        var mount = scene.FindPart(element.MountPartId);
+        return mount is not null && PartAdjustments.TryGet(mount, "ring", out var def) &&
+               PartAdjustments.Value(mount, def) > 0.5;
+    }
+
+    /// <summary>接杆支架的锁紧螺丝是不是拧着（锁着时接杆高度不能改）。</summary>
+    public static bool IsPostLocked(Scene scene, string postId)
+    {
+        var post = scene.FindPart(postId);
+        if (post is null || post.ParentId is null) return false;
+        var holder = scene.FindPart(post.ParentId);
+        return holder is not null && PartAdjustments.TryGet(holder, "lock", out var def) &&
+               PartAdjustments.Value(holder, def) > 0.5;
     }
 
     /// <summary>装配体的根零件 id（沿着父链一直往上找）；零件自己就是根时返回自己。</summary>
@@ -506,6 +589,7 @@ public static class AssemblyResolver
         var mount = scene.FindPart(element.MountPartId);
         var post = mount?.ParentId is null ? null : scene.FindPart(mount.ParentId);
         if (post is null || post.Kind != PartKind.Post) return element.Pos.Z;
+        if (IsPostLocked(scene, post.Id)) return element.Pos.Z;   // 支架锁紧螺丝拧着：高度锁死
 
         var link = CollectHeightLinks(scene, resolved)
             .FirstOrDefault(l => string.Equals(l.Post.Id, post.Id, StringComparison.Ordinal));
@@ -515,6 +599,25 @@ public static class AssemblyResolver
             link.SlideMin, link.SlideMax);
         link.Post.Params.Set("slide", slide);
         return HeightFromSlide(link, slide);
+    }
+
+    /// <summary>
+    /// 直接设定接杆的插入深度（属性面板用）；钳制到 [SlideMin, SlideMax]，被支架锁紧螺丝锁住时不变。
+    /// 返回实际生效的插入深度。
+    /// </summary>
+    public static double SetPostSlide(Scene scene, ResolvedScene resolved, string postId, double value)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var post = scene.FindPart(postId);
+        var state = resolved.Part(postId);
+        if (post is null || state is null) return 0d;
+        double current = post.Params.Contains("slide") ? post.GetDouble("slide") : state.Slide;
+        if (IsPostLocked(scene, postId)) return current;
+        double next = Math.Clamp(value, state.SlideMin, state.SlideMax);
+        post.Params.Set("slide", next);
+        return next;
     }
 
     /// <summary>接杆插入深度步进（PageUp / PageDown、浮动条用）；返回新的插入深度。</summary>
@@ -528,6 +631,7 @@ public static class AssemblyResolver
         if (post is null || state is null) return 0d;
 
         double current = post.Params.Contains("slide") ? post.GetDouble("slide") : state.Slide;
+        if (IsPostLocked(scene, postId)) return current;   // 锁紧螺丝拧着：不能滑
         double next = Math.Clamp(Math.Floor((current + delta) * 100d + 0.5d) / 100d, state.SlideMin, state.SlideMax);
         post.Params.Set("slide", next);
         return next;
