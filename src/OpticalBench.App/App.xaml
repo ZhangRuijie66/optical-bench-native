@@ -51,9 +51,14 @@
                     <Color x:Key="AccentColorDark1">#C44F44</Color>
                     <Color x:Key="AccentColorDark2">#9A3730</Color>
                     <Color x:Key="AccentColorDark3">#6E221D</Color>
-                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#E86D60" />
-                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#D05B50" />
-                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B8473D" />
+                <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#E86D60" />
+                <!--
+                    深色下悬停 / 按下态（Secondary / Tertiary）原先是 #D05B50 / #B8473D，配 #242424 的 on-accent 文字
+                    只有 3.91:1 / 2.96:1（低于 3:1）。这里提亮到 5.00:1 / 4.51:1，代价是三种状态的色差变小。
+                    浅色主题三档本来就达标（9.15 / 7.42 / 5.99:1），未动。
+                -->
+                <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E07266" />
+                <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#DB675C" />
                     <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5A3A38" />
                     <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#E86D60" />
                     <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#E86D60" />
