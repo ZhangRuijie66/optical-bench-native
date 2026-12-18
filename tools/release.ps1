@@ -42,6 +42,18 @@ if (-not $SkipBuild) {
 $zip = Join-Path $root 'publish\OpticalBench-win-x64.zip'
 if (-not (Test-Path $zip)) { throw "找不到 $zip（先跑 tools\publish.ps1 -Zip）" }
 
+# 更新包必须带更新器（与 OpticalBench.App.exe 同级的 OpticalBench.Updater.exe），否则装好的 v1.0.0 无法自动更新。
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$za = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $names = $za.Entries | ForEach-Object { $_.FullName }
+    if (-not ($names | Where-Object { $_ -eq 'OpticalBench.Updater.exe' })) {
+        throw "更新包 $zip 里没有 OpticalBench.Updater.exe（publish.ps1 是否跑过最新版？）"
+    }
+    if (-not ($names | Where-Object { $_ -eq 'OpticalBench.App.exe' })) { throw "更新包 $zip 里没有 OpticalBench.App.exe" }
+} finally { $za.Dispose() }
+Write-Host '==> 更新包已含 OpticalBench.Updater.exe'
+
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $asset = Join-Path $dist ("OpticalBench-win-x64-{0}.zip" -f $tag)
