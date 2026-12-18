@@ -43,6 +43,12 @@ public partial class App : Application
     /// <summary>根窗口（文件选择器需要它的 hwnd）。</summary>
     public static Window? RootWindow => CurrentApp._window;
 
+    /// <summary>
+    /// 程序主动退出（自动更新已下载并校验完成，按契约启动 updater 后退出）时置位：
+    /// MainWindow 的关窗钩子看到它就直接放行，不再弹「有未保存改动」确认，避免把自己拦住。
+    /// </summary>
+    internal static bool SuppressClosePrompt { get; set; }
+
     /// <summary>用户选择的主题模式，默认跟随系统。</summary>
     public ThemeChoice ThemeMode { get; private set; } = ThemeChoice.System;
 

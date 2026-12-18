@@ -146,14 +146,24 @@ public sealed class ProjectStore
     /// <summary>打开项目：读场景（含旧模型兼容）并返回元信息。主文件损坏时回退读 .bak。</summary>
     public (ProjectInfo Info, Scene Scene) Open(string id)
     {
+        var (info, scene, _) = OpenWithWarnings(id);
+        return (info, scene);
+    }
+
+    /// <summary>
+    /// 打开项目并带回读档告警（跳过未知元件 / 重复 id / 一架多件等，供界面提示）。
+    /// 行为与 <see cref="Open(string)"/> 完全一致，只是不丢弃 <see cref="SceneJson.LoadAutoWithWarnings"/> 的告警。
+    /// </summary>
+    public (ProjectInfo Info, Scene Scene, IReadOnlyList<string> Warnings) OpenWithWarnings(string id)
+    {
         string path = PathFor(id);
         string json = ReadJsonWithFallback(path);
-        var scene = SceneJson.LoadAuto(json);
+        var (scene, warnings) = SceneJson.LoadAutoWithWarnings(json);
         var info = ReadInfoWithFallback(path, out _);
         if (info is null)
             info = new ProjectInfo(id, id, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
                 scene.Elements.Count, scene.Parts.Count, scene.Table.SizeX, scene.Table.SizeY);
-        return (info, scene);
+        return (info, scene, warnings);
     }
 
     /// <summary>把场景存回项目（保留原创建时间，刷新修改时间与计数）。</summary>

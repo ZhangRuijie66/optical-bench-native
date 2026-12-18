@@ -14,6 +14,7 @@ using OpticalBench.Core.Model;
 using OpticalBench.Core.Render;
 using OpticalBench.Core.Tracing;
 using OpticalBench.Render;
+using Windows.Globalization.NumberFormatting;
 using Windows.UI;
 using Windows.UI.Text;
 
@@ -22,6 +23,16 @@ namespace OpticalBench.App;
 /// <summary>界面面板部分：光学件列表、零件列表、数据驱动属性、理想成像、光屏取景、浮动控制条。</summary>
 public sealed partial class MainPage
 {
+    // 属性面板数值框统一宽度（P0-5）：宽度不再随内容变化。
+    private const double PropNumberWidth = 120d;
+
+    /// <summary>固定两位小数显示；Value 本身仍是 double 全精度，不改数据。</summary>
+    private static DecimalFormatter PropNumberFormatter() => new()
+    {
+        FractionDigits = 2,
+        IsGrouped = false,
+    };
+
     private static ResourceDictionary? _tokens;
 
     private static ResourceDictionary Tokens =>
@@ -312,6 +323,7 @@ public sealed partial class MainPage
         var old = _scene.Table;
         var next = old.WithSize(w, h);
         if (next.SizeX == old.SizeX && next.SizeY == old.SizeY) return;
+        MarkDirty();
         _scene.Table = next;
 
         // 缩小时把独立摆在桌面上的（根零件 / 未装光学件）挪回板内
@@ -338,6 +350,7 @@ public sealed partial class MainPage
         var nameBox = new TextBox { Text = part.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
         nameBox.TextChanged += (_, _) =>
         {
+            MarkDirty();
             part.Name = nameBox.Text;
             RebuildPartList();
         };
@@ -500,6 +513,7 @@ public sealed partial class MainPage
             linkBox.Click += (_, _) =>
             {
                 bool on = linkBox.IsChecked == true;
+                MarkDirty();
                 CoaxialGroup.SetLinked(_scene, entityId, on);
                 _statusExtra = on ? "同轴联动已开：拖动 / 步进任一条，整组一起平移" : "同轴联动已关：只动当前这一条装配体";
                 UpdateStatus();
@@ -520,6 +534,7 @@ public sealed partial class MainPage
             ActionButton(label, () =>
             {
                 int n = CoaxialGroup.Group(_scene, AssemblyResolver.Resolve(_scene), entityId, gid);
+                if (n > 0) MarkDirty();
                 _statusExtra = n > 0 ? $"已把 {n} 条同轴装配体编成一组（联动默认关：要整组动请勾选「整组联动」）" : "没有可以编组的同轴装配体";
                 Refresh(true);
             });
@@ -529,6 +544,7 @@ public sealed partial class MainPage
             ActionButton("解散同轴组", () =>
             {
                 int n = CoaxialGroup.Ungroup(_scene, entityId);
+                MarkDirty();
                 _statusExtra = $"已解散同轴组（{n} 条装配体各自独立）";
                 Refresh(true);
             });
@@ -544,6 +560,7 @@ public sealed partial class MainPage
             UpdateStatus();
             return;
         }
+        MarkDirty();
         _statusExtra = $"整组绕竖直轴转了 {deg:+0;-0}°";
         Refresh(true);
     }
@@ -602,6 +619,7 @@ public sealed partial class MainPage
                 return;
             }
             AssemblyRules.Attach(part, target);
+            MarkDirty();
             _statusExtra = $"已把 {part.Name} 装到 {target.Name} 上";
             SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
@@ -662,6 +680,7 @@ public sealed partial class MainPage
                 var reset = SmallStepButton("归零", $"{def.Label} 归零", () =>
                 {
                     PartAdjustments.Reset(part, def);
+                    MarkDirty();
                     _statusExtra = DescribeAdjust(part, def, PartAdjustments.Value(part, def));
                     Refresh(true);
                 });
@@ -694,6 +713,7 @@ public sealed partial class MainPage
     private void ApplyAdjust(Part part, AdjustmentDef def, int steps)
     {
         double value = PartAdjustments.Nudge(part, def, steps);
+        MarkDirty();
         _statusExtra = DescribeAdjust(part, def, value);
         Refresh(true);
     }
@@ -713,6 +733,7 @@ public sealed partial class MainPage
             return false;
         }
 
+        MarkDirty();
         _statusExtra = $"已换成 {PartLibrary.Get(nextKey).Label}";
         Refresh(true);
         return true;
@@ -727,6 +748,7 @@ public sealed partial class MainPage
         var nameBox = new TextBox { Text = el.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
         nameBox.TextChanged += (_, _) =>
         {
+            MarkDirty();
             el.Name = nameBox.Text;
             if (_huds.TryGetValue(el.Id, out var hud)) hud.SetName(el.Name);
             RebuildElementList();
@@ -791,7 +813,7 @@ public sealed partial class MainPage
                 IsChecked = el.GetBool("showImage", true),
                 FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
             };
-            chk.Click += (_, _) => el.Params.Set("showImage", chk.IsChecked == true);
+            chk.Click += (_, _) => { MarkDirty(); el.Params.Set("showImage", chk.IsChecked == true); };
             PropsHost.Children.Add(chk);
         }
     }
@@ -846,6 +868,7 @@ public sealed partial class MainPage
                 return;
             }
             AssemblyRules.MountOptic(el, mount);
+            MarkDirty();
             _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
             SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
@@ -891,6 +914,7 @@ public sealed partial class MainPage
                 UpdateStatus();
                 return;
             }
+            MarkDirty();
             _statusExtra = $"已把 {el.Name} 装进新配的 {created.Name}，并接到 {post.Name} 上";
             SnapNewlyTraced(tracedBefore);
             Refresh(true);
@@ -904,6 +928,8 @@ public sealed partial class MainPage
         var box = new NumberBox
         {
             Value = value,
+            NumberFormatter = PropNumberFormatter(),
+            Width = PropNumberWidth,
             SmallChange = step,
             LargeChange = 0.1,
             Height = (double)App.Current.Resources["ObHeightControl"],
@@ -913,6 +939,7 @@ public sealed partial class MainPage
         box.ValueChanged += (_, e) =>
         {
             if (!double.IsFinite(e.NewValue)) return;
+            MarkDirty();
             onChanged(e.NewValue);
         };
         row.Children.Add(box);
@@ -938,6 +965,8 @@ public sealed partial class MainPage
                 var box = new NumberBox
                 {
                     Value = el.GetDouble(spec.Key, spec.Default is double d ? d : 0d),
+                    NumberFormatter = PropNumberFormatter(),
+                    Width = PropNumberWidth,
                     SmallChange = step,
                     LargeChange = 0.1,
                     Height = (double)App.Current.Resources["ObHeightControl"],
@@ -947,6 +976,7 @@ public sealed partial class MainPage
                 box.ValueChanged += (_, e) =>
                 {
                     if (!double.IsFinite(e.NewValue)) return;
+                    MarkDirty();
                     el.Params.Set(spec.Key, e.NewValue);
                     AfterSpecChange(el, spec.Key);
                 };
