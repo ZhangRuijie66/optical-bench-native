@@ -19,7 +19,9 @@ public sealed partial class MainPage
 
     private static HttpClient CreateUpdateHttp()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // 下载 98 MB 的更新包可能要几分钟：HttpClient.Timeout 会管到读完响应体，所以不设总超时；
+        // 元数据请求在 FetchLatestAsync 里用 20 秒的 CancellationToken 兜底。
+        var c = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         c.DefaultRequestHeaders.UserAgent.ParseAdd(GitHubReleases.UserAgent);
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
@@ -59,7 +61,8 @@ public sealed partial class MainPage
 
     private static async Task<ReleaseInfo?> FetchLatestAsync()
     {
-        string json = await UpdateHttp.GetStringAsync(GitHubReleases.LatestApiUrl());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        string json = await UpdateHttp.GetStringAsync(GitHubReleases.LatestApiUrl(), cts.Token);
         return GitHubReleases.ParseLatest(json);
     }
 
