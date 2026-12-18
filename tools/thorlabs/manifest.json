@@ -1,0 +1,363 @@
+[
+ {
+  "key": "SM1L03",
+  "part": "SM1L03",
+  "title": "SM1透镜套管，0.3英寸螺纹深度，附带一个卡环",
+  "stepFile": "0823-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l03/0823-e0w.step?v=0116025716"
+ },
+ {
+  "key": "SM1L05",
+  "part": "SM1L05",
+  "title": "SM1透镜套管，0.5英寸螺纹深度，附带一个卡环",
+  "stepFile": "0370-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l05/0370-e0w.step?v=0116025716"
+ },
+ {
+  "key": "SM1L10",
+  "part": "SM1L10",
+  "title": "SM1透镜套管，1.0英寸螺纹深度，附带一个卡环",
+  "stepFile": "0371-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l10/0371-e0w.step?v=0116025721"
+ },
+ {
+  "key": "SM1L15",
+  "part": "SM1L15",
+  "title": "SM1透镜套管，1.5英寸螺纹深度，附带一个卡环",
+  "stepFile": "TTN048857-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l15/ttn048857-e0w.step?v=0116025720"
+ },
+ {
+  "key": "SM1L20",
+  "part": "SM1L20",
+  "title": "SM1透镜套管，2.0英寸螺纹深度，附带一个卡环",
+  "stepFile": "0372-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l20/0372-e0w.step?v=0116025721"
+ },
+ {
+  "key": "SM1L25",
+  "part": "SM1L25",
+  "title": "SM1透镜套管，2.5英寸螺纹深度，附带一个卡环",
+  "stepFile": "TTN048859-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l25/ttn048859-e0w.step?v=0116025725"
+ },
+ {
+  "key": "SM1L30",
+  "part": "SM1L30",
+  "title": "SM1透镜套管，3.0英寸螺纹深度，附带一个卡环",
+  "stepFile": "0209-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l30/0209-e0w.step?v=0116025725"
+ },
+ {
+  "key": "SM1L35",
+  "part": "SM1L35",
+  "title": "SM1透镜套管，3.5英寸螺纹深度，附带一个卡环",
+  "stepFile": "TTN048861-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l35/ttn048861-e0w.step?v=0116025725"
+ },
+ {
+  "key": "SM1L40",
+  "part": "SM1L40",
+  "title": "SM1透镜套管，4.0英寸螺纹深度，附带一个卡环",
+  "stepFile": "24161-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1l40/24161-e0w.step?v=0116025725"
+ },
+ {
+  "key": "SM2L03",
+  "part": "SM2L03",
+  "title": "SM2透镜套筒，螺纹深度0.3英寸，包含一个卡环",
+  "stepFile": "6889-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l03/6889-e0w.step?v=0116025902"
+ },
+ {
+  "key": "SM2L05",
+  "part": "SM2L05",
+  "title": "SM2透镜套筒，螺纹深度0.5英寸，包含一个卡环",
+  "stepFile": "0049-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l05/0049-e0w.step?v=0116025902"
+ },
+ {
+  "key": "SM2L10",
+  "part": "SM2L10",
+  "title": "SM2透镜套筒，螺纹深度1英寸，包含一个卡环",
+  "stepFile": "0050-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l10/0050-e0w.step?v=0116025902"
+ },
+ {
+  "key": "SM2L15",
+  "part": "SM2L15",
+  "title": "SM2透镜套筒，螺纹深度1.5英寸，包含一个卡环",
+  "stepFile": "TTN104150-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l15/ttn104150-e0w.step?v=0116025903"
+ },
+ {
+  "key": "SM2L20",
+  "part": "SM2L20",
+  "title": "SM2透镜套筒，螺纹深度2英寸，包含一个卡环",
+  "stepFile": "0051-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l20/0051-e0w.step?v=0116025902"
+ },
+ {
+  "key": "SM2L27",
+  "part": "SM2L27",
+  "title": "SM2透镜套筒，螺纹深度2.7英寸，包含一个卡环",
+  "stepFile": "TTN357891-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l27/ttn357891-e0w.step?v=0116025904"
+ },
+ {
+  "key": "SM2L30",
+  "part": "SM2L30",
+  "title": "SM2透镜套筒，螺纹深度3英寸，包含一个卡环",
+  "stepFile": "5156-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2l30/5156-e0w.step?v=0116025906"
+ },
+ {
+  "key": "TR50",
+  "part": "TR50/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=50 mm",
+  "stepFile": "0331-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr5/tr50_m/0331-e0w.step?v=0116032859"
+ },
+ {
+  "key": "TR100",
+  "part": "TR100/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=100 mm",
+  "stepFile": "0344-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr1/tr100_m/0344-e0w.step?v=0116032826"
+ },
+ {
+  "key": "TR150",
+  "part": "TR150/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=150 mm",
+  "stepFile": "0345-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr1/tr150_m/0345-e0w.step?v=0116032827"
+ },
+ {
+  "key": "TR200",
+  "part": "TR200/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=200 mm",
+  "stepFile": "0346-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr2/tr200_m/0346-e0w.step?v=0116032830"
+ },
+ {
+  "key": "TR250",
+  "part": "TR250/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=250 mm",
+  "stepFile": "0347-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr2/tr250_m/0347-e0w.step?v=0116032829"
+ },
+ {
+  "key": "TR300",
+  "part": "TR300/M",
+  "title": "Ø12.7 mm不锈钢接杆，M4螺柱，M6螺纹孔，L=300 mm",
+  "stepFile": "0348-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/t/tr/tr3/tr300_m/0348-e0w.step?v=0116032851"
+ },
+ {
+  "key": "SM1RC",
+  "part": "SM1RC",
+  "title": "滑环，用于SM1透镜套筒和C-Mount延长管，8-32螺孔",
+  "stepFile": "13342-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm1/sm1rc/13342-e0w.step?v=0116025754"
+ },
+ {
+  "key": "SM2RC",
+  "part": "SM2RC/M",
+  "title": "滑环，用于SM2透镜套筒，M4螺孔",
+  "stepFile": "13353-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/s/sm/sm2/sm2rc_m/13353-e0w.step?v=0116025919"
+ },
+ {
+  "key": "LMR1",
+  "part": "LMR1/M",
+  "title": "透镜安装座，带卡环，用于Ø1英寸光学元件，M4螺孔",
+  "stepFile": "0002-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/l/lm/lmr/lmr1_m/0002-e0w.step?v=0116125235"
+ },
+ {
+  "key": "LMR2",
+  "part": "LMR2/M",
+  "title": "透镜安装座，带卡环，用于Ø2英寸光学元件，M4螺孔",
+  "stepFile": "0004-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/l/lm/lmr/lmr2_m/0004-e0w.step?v=0116125238"
+ },
+ {
+  "key": "KM100",
+  "part": "KM100",
+  "title": "光学调整架，用于Ø1英寸光学元件",
+  "stepFile": "6628-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/k/km/km1/km100/6628-e0w.step?v=0116115952"
+ },
+ {
+  "key": "KM200",
+  "part": "KM200",
+  "title": "光学调整架，用于Ø2英寸光学元件",
+  "stepFile": "6635-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/k/km/km2/km200/6635-e0w.step?v=0116120004"
+ },
+ {
+  "key": "KCB1",
+  "part": "KCB1/M",
+  "title": "直角光学调整架，带笼杆螺纹孔，兼容30 mm笼式系统和SM1螺纹，带M4和M6安装孔",
+  "stepFile": "TTN034509-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/k/kc/kcb/kcb1_m/ttn034509-e0w.step?v=0116115813"
+ },
+ {
+  "key": "CP33",
+  "part": "CP33",
+  "title": "SM1螺纹30 mm笼板，厚0.35英寸，包含2个卡环，8-32螺孔",
+  "stepFile": "TTN192009-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/c/cp/cp3/cp33/ttn192009-e0w.step?v=0116110306"
+ },
+ {
+  "key": "LCP34",
+  "part": "LCP34/M",
+  "title": "60 mm笼板，SM2螺纹，0.5英寸厚，M4螺孔，包含两个SM2RR卡环",
+  "stepFile": "TTN282170-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/l/lc/lcp/lcp34_m/ttn282170-e0w.step?v=0116123100"
+ },
+ {
+  "key": "C4W",
+  "part": "C4W",
+  "title": "30 mm笼式立方体",
+  "stepFile": "C4W-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/c/c4/c4w/c4w/c4w-e0w.step?v=0116104956"
+ },
+ {
+  "key": "CCM1-BS013",
+  "part": "CCM1-BS013/M",
+  "title": "<p>非偏振分束立方，安装在30 mm笼式立方体内，50:50(R:T)，400 - 700 nm，M4螺孔</p>",
+  "stepFile": "TTN040048-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/c/cc/ccm/ccm1-bs013_m/ttn040048-e0w.step?v=0116105223"
+ },
+ {
+  "key": "ER2",
+  "part": "ER2",
+  "title": "笼式装配支杆，长2英寸(50.8 mm)，Ø6 mm",
+  "stepFile": "0780-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/e/er/er2/er2/0780-e0w.step?v=0116112049"
+ },
+ {
+  "key": "PB1",
+  "part": "PB1",
+  "title": "接杆底座，Ø2.48英寸 x 厚度0.40英寸",
+  "stepFile": "0264-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/pb/pb1/pb1/0264-e0w.step?v=0116015647"
+ },
+ {
+  "key": "DT12XY",
+  "part": "DT12XY/M",
+  "title": "12.7 mm XY燕尾式位移台，带底板，M4螺孔",
+  "stepFile": "17022-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/d/dt/dt1/dt12xy_m/17022-e0w.step?v=0914122941"
+ },
+ {
+  "key": "RP005",
+  "part": "RP005/M",
+  "title": "Ø1英寸手动旋转位移台，公制",
+  "stepFile": "RP005_M-E0W.STEP",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/r/rp/rp0/rp005_m/rp005_m-e0w.step?v=0116023559"
+ },
+ {
+  "key": "LPVISE100-A",
+  "part": "LPVISE100-A",
+  "title": "Ø1英寸线偏振片，带N-BK7保护窗口片，400-700 nm",
+  "stepFile": "19079-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/l/lp/lpv/lpvise100-a/19079-e0w.step?v=0116125751"
+ },
+ {
+  "key": "PH1",
+  "part": "PH1/M",
+  "title": "弹簧式六角锁定翼形螺丝接杆支架，L=25.4毫米",
+  "stepFile": "0403-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph1/ph1_m/0403-e0w.step?v=0116020919"
+ },
+ {
+  "key": "PH1.5",
+  "part": "PH1.5/M",
+  "title": "弹簧式六角锁定翼形螺丝接杆支架，L=38.1毫米",
+  "stepFile": "0491-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph1/ph1.5_m/0491-e0w.step?v=0116020919"
+ },
+ {
+  "key": "PH50",
+  "part": "PH50/M",
+  "title": "Ø12.7 mm接杆支架，弹簧式六角锁定手拧螺丝，L=50 mm",
+  "stepFile": "23132-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph5/ph50_m/23132-e0w.step?v=0116020941"
+ },
+ {
+  "key": "PH75",
+  "part": "PH75/M",
+  "title": "Ø12.7 mm接杆支架，弹簧式六角锁定手拧螺丝，L=75 mm",
+  "stepFile": "23133-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph7/ph75_m/23133-e0w.step?v=0116020945"
+ },
+ {
+  "key": "PH100",
+  "part": "PH100/M",
+  "title": "Ø12.7 mm接杆支架，弹簧式六角锁定手拧螺丝，L=100 mm",
+  "stepFile": "23134-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph1/ph100_m/23134-e0w.step?v=0116020923"
+ },
+ {
+  "key": "PH150",
+  "part": "PH150/M",
+  "title": "Ø12.7 mm接杆支架，弹簧式六角锁定手拧螺丝，L=150 mm",
+  "stepFile": "23135-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/p/ph/ph1/ph150_m/23135-e0w.step?v=0116020925"
+ },
+ {
+  "key": "BE1",
+  "part": "BE1/M",
+  "title": "底座转接件，Ø31.8 mm，带M6螺柱",
+  "stepFile": "6790-E0W.step",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/b/be/be1/be1_m/6790-e0w.step?v=0116104048"
+ },
+ {
+  "key": "CF125C",
+  "part": "CF125C/M",
+  "title": "叉式压块，用于1.25英寸底座，31.5 mm沉头槽，M6 x 1.0松不脱螺丝",
+  "stepFile": "CF125C_M-E0W.STEP",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/c/cf/cf1/cf125c_m/cf125c_m-e0w.step?v=0928040113"
+ },
+ {
+  "key": "CF125C-SCREW",
+  "part": "CF125C/M",
+  "title": "叉式压块，用于1.25英寸底座，31.5 mm沉头槽，M6 x 1.0松不脱螺丝（松不脱螺丝，随压块同文件拆分）",
+  "stepFile": "CF125C_M-E0W.STEP",
+  "stepUrl": "https://media.thorlabscms.cn/globalassets/items/c/cf/cf1/cf125c_m/cf125c_m-e0w.step?v=0928040113"
+ },
+ {
+  "key": "K5X1",
+  "part": "K5X1",
+  "stepFile": "K5X1.step",
+  "stepUrl": "https://thin01mstroc282prod.dxcloud.episerver.net/globalassets/items/k/k5/k5x/k5x1/ttn029290-e0w.step?v=0116115649",
+  "sha256": "be4ac9485eaf463aaf85bbbec38fdcc3251d5f76bc190f224a01da0fd047db44",
+  "fetchedAt": "2026-12-19T00:50:28+08:00"
+ },
+ {
+  "key": "KC5X1",
+  "part": "KC5X1",
+  "stepFile": "KC5X1.step",
+  "stepUrl": "https://thin01mstroc282prod.dxcloud.episerver.net/globalassets/items/k/kc/kc5/kc5x1/kc5x1-e0w.step?v=0120060109",
+  "sha256": "c906b31ac267e7544bccf7ac012cf4fec55b0e4f528bf3b13b1f5432cfa91ae4",
+  "fetchedAt": "2026-12-19T00:50:28+08:00"
+ },
+ {
+  "key": "DFM1T3",
+  "part": "DFM1T3",
+  "stepFile": "DFM1T3.step",
+  "stepUrl": "https://thin01mstroc282prod.dxcloud.episerver.net/globalassets/items/d/df/dfm/dfm1t3/ttn149863-e0w.step?v=0116111125",
+  "sha256": "c330fedeb6209581d64796e02eb5856202a2406706615cae293848c97e2df823",
+  "fetchedAt": "2026-12-19T00:50:28+08:00"
+ },
+ {
+  "key": "HCS010",
+  "part": "HCS010",
+  "stepFile": "HCS010.step",
+  "stepUrl": "https://thin01mstroc282prod.dxcloud.episerver.net/globalassets/items/h/hc/hcs/hcs010/12423-e0w.step?v=0116114947",
+  "sha256": "91b9d4602224174ec6c3b88f4015ecf3480a9dd1e8af8762ac83ae5517ee95a5",
+  "fetchedAt": "2026-12-19T00:50:29+08:00"
+ }
+]

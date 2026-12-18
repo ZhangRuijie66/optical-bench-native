@@ -1,0 +1,14 @@
+NOTICE
+
+本仓库 src/OpticalBench.Core/Assets/Thorlabs/models.json 与 models.bin 中的三维网格，
+由 Thorlabs 官方发布的 3D CAD（STEP）模型转换而来，其版权归 Thorlabs 所有。
+这些网格仅用于本程序中光学元件与结构件的装配可视化。
+
+逐条来源（型号、STEP 文件名、下载地址、sha256、抓取时间）见 tools/thorlabs/manifest.json。
+
+相关工具：
+  tools/thorlabs/fetch_steps.py         按型号获取官方 STEP，重命名为 <型号>.step 并记录 sha256
+  tools/thorlabs/convert_step_models.py 将 STEP 三角化为上述 models.json / models.bin
+
+本说明不构成对 Thorlabs 模型的再发布许可，也不表示已获得 Thorlabs 的额外授权。
+如需在本程序之外使用或再分发这些网格，请自行核实 Thorlabs 的适用条款。
