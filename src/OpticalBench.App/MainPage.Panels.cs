@@ -569,6 +569,8 @@ public sealed partial class MainPage
             AddMountSection(el);
             AddAutoMountSection(el);
         }
+        // 删除也放在面板顶部：选中 3D 里的元件后不用回到左侧列表，这里直接删（Delete 键同样可用）
+        ActionButton("删除", () => DeleteEntity(el.Id));
 
         // 位姿
         PropsHost.Children.Add(GroupHeader("位姿"));
