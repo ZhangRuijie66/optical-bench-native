@@ -201,14 +201,13 @@ public class CoaxialGroupTests
         Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
 
         double x0 = roots[0].Pos.X, x1 = roots[1].Pos.X, y0 = roots[0].Pos.Y;   // BuildCoaxial 两条都在 y=0
-        double cx = (x0 + x1) / 2;
         Assert.True(CoaxialGroup.Rotate(scene, resolved, roots[0].Id, 90, out var reason), reason);
 
-        // 两条绕组中心（cx, 0）转 90°：(x0,0) → (cx, x0−cx)；(x1,0) → (cx, x1−cx)
-        Assert.Equal(cx, roots[0].Pos.X, 1);
-        Assert.Equal(x0 - cx, roots[0].Pos.Y, 1);
-        Assert.Equal(cx, roots[1].Pos.X, 1);
-        Assert.Equal(x1 - cx, roots[1].Pos.Y, 1);
+        // 支点 = 松开锁紧螺丝的选中条（roots[0]）：它位置不动（接杆原地自转），另一条绕它摆 90°
+        Assert.Equal(x0, roots[0].Pos.X, 1);
+        Assert.Equal(y0, roots[0].Pos.Y, 1);
+        Assert.Equal(x0, roots[1].Pos.X, 1);
+        Assert.Equal(x1 - x0, roots[1].Pos.Y, 1);
 
         // 朝向跟着转：光学件方位角 +90°、镜架 yaw 参数 +90°
         Assert.Equal(90, optics[0].Yaw, 3);
@@ -223,22 +222,38 @@ public class CoaxialGroupTests
     }
 
     [Fact]
-    public void Rotate_BlockedWhenAHolderIsLocked()
+    public void Rotate_PivotsAboutTheUnlockedHolder_AndAllLockedRefuses()
     {
         var (scene, roots, _, _) = BuildCoaxial(2);
         var resolved = AssemblyResolver.Resolve(scene);
         Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
 
-        // 锁紧第一个接杆支架的锁紧螺丝
-        var lockDef = PartAdjustments.For(roots[0]).Single();
-        PartAdjustments.Nudge(roots[0], lockDef, 1);
+        // 锁住第 1 条（x=-150）→ 它当不了支点；用它当「选中」发起旋转 → 自动改用第 2 条（松开，x=0）当支点
+        PartAdjustments.Nudge(roots[0], PartAdjustments.For(roots[0]).Single(), 1);
+        Assert.True(CoaxialGroup.IsHolderLocked(scene, roots[0].Id));
+        Assert.False(CoaxialGroup.IsHolderLocked(scene, roots[1].Id));
 
-        double x0 = roots[0].Pos.X, y0 = roots[0].Pos.Y;
-        Assert.False(CoaxialGroup.Rotate(scene, resolved, roots[1].Id, 90, out var reason));
-        Assert.NotNull(reason);
-        Assert.Equal(x0, roots[0].Pos.X, 3);   // 转不动 → 原地
-        Assert.Equal(y0, roots[0].Pos.Y, 3);
-        Assert.Equal(0, scene.Parts.First(p => p.Kind == PartKind.Mount).GetDouble("yaw"), 3);
+        Assert.True(CoaxialGroup.Rotate(scene, resolved, roots[0].Id, 90, out var reason), reason);
+        // 支点 (0,0) 不动；锁着的那条绕它摆 90°：相对 (−150,0) → (0,−150)
+        Assert.Equal(0, roots[1].Pos.X, 1);
+        Assert.Equal(0, roots[1].Pos.Y, 1);
+        Assert.Equal(0, roots[0].Pos.X, 1);
+        Assert.Equal(-150, roots[0].Pos.Y, 1);
+        Assert.Equal(90, scene.Parts.First(p => p.Kind == PartKind.Mount).GetDouble("yaw"), 3);
+
+        // 两条都锁着 → 没有支点 → 转不动
+        var (scene2, roots2, _, _) = BuildCoaxial(2);
+        var r2 = AssemblyResolver.Resolve(scene2);
+        var gid2 = CoaxialGroup.Group(scene2, r2, roots2[0].Id);
+        Assert.Equal(2, gid2);
+        var gid = CoaxialGroup.GroupIdOf(scene2, roots2[0].Id)!;
+        PartAdjustments.Nudge(roots2[0], PartAdjustments.For(roots2[0]).Single(), 1);
+        PartAdjustments.Nudge(roots2[1], PartAdjustments.For(roots2[1]).Single(), 1);
+        Assert.False(CoaxialGroup.AnyUnlockedHolder(scene2, gid));
+        Assert.False(CoaxialGroup.Rotate(scene2, r2, roots2[0].Id, 90, out var why));
+        Assert.NotNull(why);
+        Assert.Equal(-150, roots2[0].Pos.X, 3);
+        Assert.Equal(0, roots2[1].Pos.X, 3);
     }
     [Fact]
     public void ClearAllLinks_ResetsLinkageToDefaultOff_ButKeepsGroup()

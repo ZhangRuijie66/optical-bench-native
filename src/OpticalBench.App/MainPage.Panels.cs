@@ -506,15 +506,12 @@ public sealed partial class MainPage
             };
             PropsHost.Children.Add(linkBox);
 
-            // 支架锁着时直接在这里点明：整组转不动是哪一条支架锁紧螺丝拧着
-            string? lockedHolder = CoaxialGroup.LockedHolderName(_scene, gid);
-            if (lockedHolder is not null)
-                NoteLine($"⚠「{lockedHolder}」的锁紧螺丝拧着：整组旋转被锁住 —— 先把它松开（螺丝微调 → 锁紧螺丝）再转");
-
-            // 整组绕竖直轴旋转（受接杆支架锁紧约束：锁着转不动）
+            // 整组绕竖直轴旋转：转轴 = 松开锁紧螺丝的那条支架的接杆轴线（它原地自转，其它装配体绕它摆过去）
+            if (!CoaxialGroup.AnyUnlockedHolder(_scene, gid))
+                NoteLine("⚠ 组里的接杆支架全锁着：整组旋转要有支点 —— 先把一条支架的锁紧螺丝松开（松开的那条就是转轴）");
             ActionButton("整组绕竖直轴转 −5°", () => RotateCoaxialGroup(entityId, -5));
             ActionButton("整组绕竖直轴转 ＋5°", () => RotateCoaxialGroup(entityId, +5));
-            NoteLine("编组后只能沿光轴 / 笼杆方向滑动；整组旋转受接杆支架锁紧约束（锁着要先松开锁紧螺丝）");
+            NoteLine("编组后只能沿光轴 / 笼杆方向滑动；整组旋转绕「松开锁紧螺丝的那条支架」（转轴 = 它的接杆轴线；选中的这条松开时优先绕它转）");
         }
 
         if (roots.Count >= 2 && (gid is null || roots.Count > members))

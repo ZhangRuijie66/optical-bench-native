@@ -219,10 +219,29 @@ public static class CoaxialGroup
         return null;
     }
 
+    /// <summary>这条装配体的接杆支架是否锁着（锁紧螺丝拧着 → 它的接杆转不动，不能当旋转支点）。</summary>
+    public static bool IsHolderLocked(Scene scene, string rootId)
+    {
+        var post = PostUnder(scene, rootId);
+        return post is not null && AssemblyResolver.IsPostLocked(scene, post.Id);
+    }
+
+    /// <summary>组里有没有松开锁紧螺丝的支架（有它才能当整组旋转的支点）。</summary>
+    public static bool AnyUnlockedHolder(Scene scene, string groupId)
+    {
+        foreach (var rid in RootsInGroup(scene, groupId))
+            if (!IsHolderLocked(scene, rid)) return true;
+        return false;
+    }
+
     /// <summary>
-    /// 整组绕竖直轴（过组中心＝各装配体轴线的均值）旋转 <paramref name="deltaDeg"/> 度（俯视逆时针为正）。
-    /// 受接杆支架锁紧约束：组内任一接杆支架锁着就转不动（返回 false + 原因）。
-    /// 旋转时每条装配体的位置绕中心转，镜架 / 光学件的方位角跟着加同一个角度（笼杆仍保持对齐）。
+    /// 整组绕竖直轴旋转 <paramref name="deltaDeg"/> 度（俯视逆时针为正）。
+    /// <para>
+    /// 物理模型：转轴 = **松开锁紧螺丝的那条支架**的接杆轴线 —— 它的接杆在支架里原地自转、支架/位置不动；
+    /// 其它装配体（连同它们的支架）整体绕这条轴线摆过去。优先选中的那条（松开时）；选中的锁着就用组里其它松开的；
+    /// 全锁着就没有支点 → 转不动（返回 false + 原因）。
+    /// 每条装配体的镜架 / 光学件方位角都加同样的角度（笼杆仍保持对齐）。
+    /// </para>
     /// </summary>
     public static bool Rotate(Scene scene, ResolvedScene resolved, string entityId, double deltaDeg, out string? reason)
     {
@@ -234,32 +253,32 @@ public static class CoaxialGroup
         var roots = RootsInGroup(scene, gid);
         if (roots.Count < 2) { reason = "同轴组里只有一条装配体"; return false; }
 
-        var locked = LockedHolderName(scene, gid);
-        if (locked is not null)
+        // 支点：松开锁紧螺丝的那条支架（转轴 = 它的接杆轴线）
+        string? pivotRoot = null;
+        string selfRoot = RootIdOf(scene, entityId);
+        if (roots.Contains(selfRoot) && !IsHolderLocked(scene, selfRoot)) pivotRoot = selfRoot;
+        if (pivotRoot is null)
+            foreach (var rid in roots)
+                if (!IsHolderLocked(scene, rid)) { pivotRoot = rid; break; }
+        if (pivotRoot is null || scene.FindPart(pivotRoot) is not { } pivot)
         {
-            reason = $"「{locked}」的锁紧螺丝拧着：松开后才能整组旋转";
+            reason = "整组旋转要有支点：先把一条支架的锁紧螺丝松开（松开的那条就是转轴）";
             return false;
         }
 
-        var members = new List<Part>();
-        double cx = 0, cy = 0;
+        double cx = pivot.Pos.X, cy = pivot.Pos.Y;
+        double rad = deltaDeg * Math.PI / 180.0, cs = Math.Cos(rad), sn = Math.Sin(rad);
         foreach (var rid in roots)
         {
             if (scene.FindPart(rid) is not { } root) continue;
-            members.Add(root);
-            cx += root.Pos.X; cy += root.Pos.Y;
-        }
-        if (members.Count < 2) { reason = "同轴组里只有一条装配体"; return false; }
-        cx /= members.Count; cy /= members.Count;
-
-        double rad = deltaDeg * Math.PI / 180.0, cs = Math.Cos(rad), sn = Math.Sin(rad);
-        foreach (var root in members)
-        {
-            double dx = root.Pos.X - cx, dy = root.Pos.Y - cy;
-            root.Pos = new System.Numerics.Vector3(
-                (float)(cx + dx * cs - dy * sn),
-                (float)(cy + dx * sn + dy * cs),
-                0f);
+            if (rid != pivotRoot)   // 其它装配体绕支点摆过去；支点自己位置不动（转的是它接杆的轴）
+            {
+                double dx = root.Pos.X - cx, dy = root.Pos.Y - cy;
+                root.Pos = new System.Numerics.Vector3(
+                    (float)(cx + dx * cs - dy * sn),
+                    (float)(cy + dx * sn + dy * cs),
+                    0f);
+            }
             // 镜架方位角
             foreach (var part in Subtree(scene, root.Id))
                 if (part.Kind == PartKind.Mount)
