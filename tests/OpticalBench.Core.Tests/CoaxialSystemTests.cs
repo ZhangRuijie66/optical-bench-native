@@ -140,6 +140,106 @@ public class CoaxialGroupTests
         Assert.Equal(gid, CoaxialGroup.GroupIdOf(back, roots[1].Id));
         Assert.Equal(2, CoaxialGroup.RootsInGroup(back, gid).Count);
     }
+
+    [Fact]
+    public void Linked_IsOptional_DefaultOff_AndPersists()
+    {
+        var (scene, roots, _, optics) = BuildCoaxial(2);
+        var resolved = AssemblyResolver.Resolve(scene);
+        Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
+
+        // 默认：编了组也不联动（只动拖到的那一条）
+        Assert.False(CoaxialGroup.IsLinked(scene, roots[0].Id));
+        Assert.False(CoaxialGroup.IsLinked(scene, optics[1].Id));
+
+        CoaxialGroup.SetLinked(scene, roots[0].Id, true);
+        Assert.True(CoaxialGroup.IsLinked(scene, roots[0].Id));
+        Assert.True(CoaxialGroup.IsLinked(scene, roots[1].Id));
+
+        var back = SceneJson.Load(SceneJson.Save(scene));
+        Assert.True(CoaxialGroup.IsLinked(back, roots[1].Id));    // 可选开关随存档保存
+
+        CoaxialGroup.SetLinked(scene, roots[1].Id, false);
+        Assert.False(CoaxialGroup.IsLinked(scene, roots[0].Id));
+
+        CoaxialGroup.SetLinked(scene, roots[0].Id, true);
+        CoaxialGroup.Ungroup(scene, roots[0].Id);
+        Assert.False(CoaxialGroup.IsLinked(scene, roots[0].Id));   // 解散后联动也清掉
+
+        // 没编组：SetLinked 不做事、IsLinked 仍是 false
+        var (scene2, roots2, _, _) = BuildCoaxial(2);
+        CoaxialGroup.SetLinked(scene2, roots2[0].Id, true);
+        Assert.False(CoaxialGroup.IsLinked(scene2, roots2[0].Id));
+    }
+    [Fact]
+    public void AxisDirection_IsTheOpticalAxis_AndAlongAxisProjectsOntoIt()
+    {
+        var (scene, roots, _, _) = BuildCoaxial(2);
+        var resolved = AssemblyResolver.Resolve(scene);
+
+        // 没编组：位移不约束
+        var (ux, uy) = CoaxialGroup.AlongAxis(scene, resolved, roots[0].Id, 3, 4);
+        Assert.Equal(3, ux, 3);
+        Assert.Equal(4, uy, 3);
+
+        Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
+        var axis = CoaxialGroup.AxisDirection(scene, resolved, roots[0].Id);
+        Assert.Equal(1f, axis.X, 3);      // 默认光轴沿 +X
+        Assert.Equal(0f, axis.Y, 3);
+
+        // 编组后：位移只保留沿轴分量（3,4 → 3,0）
+        var (dx, dy) = CoaxialGroup.AlongAxis(scene, resolved, roots[0].Id, 3, 4);
+        Assert.Equal(3, dx, 3);
+        Assert.Equal(0, dy, 3);
+    }
+
+    [Fact]
+    public void Rotate_WholeGroupTurnsAboutVerticalAxis_AndOrientationFollows()
+    {
+        var (scene, roots, _, optics) = BuildCoaxial(2);
+        var resolved = AssemblyResolver.Resolve(scene);
+        Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
+
+        double x0 = roots[0].Pos.X, x1 = roots[1].Pos.X, y0 = roots[0].Pos.Y;   // BuildCoaxial 两条都在 y=0
+        double cx = (x0 + x1) / 2;
+        Assert.True(CoaxialGroup.Rotate(scene, resolved, roots[0].Id, 90, out var reason), reason);
+
+        // 两条绕组中心（cx, 0）转 90°：(x0,0) → (cx, x0−cx)；(x1,0) → (cx, x1−cx)
+        Assert.Equal(cx, roots[0].Pos.X, 1);
+        Assert.Equal(x0 - cx, roots[0].Pos.Y, 1);
+        Assert.Equal(cx, roots[1].Pos.X, 1);
+        Assert.Equal(x1 - cx, roots[1].Pos.Y, 1);
+
+        // 朝向跟着转：光学件方位角 +90°、镜架 yaw 参数 +90°
+        Assert.Equal(90, optics[0].Yaw, 3);
+        Assert.Equal(90, optics[1].Yaw, 3);
+        Assert.All(scene.Parts.Where(p => p.Kind == PartKind.Mount), m => Assert.Equal(90, m.GetDouble("yaw"), 3));
+
+        // 光轴方向也转了 90° → 沿 +Y
+        var after = AssemblyResolver.Resolve(scene);
+        var axis = CoaxialGroup.AxisDirection(scene, after, roots[0].Id);
+        Assert.Equal(0f, axis.X, 3);
+        Assert.Equal(1f, axis.Y, 3);
+    }
+
+    [Fact]
+    public void Rotate_BlockedWhenAHolderIsLocked()
+    {
+        var (scene, roots, _, _) = BuildCoaxial(2);
+        var resolved = AssemblyResolver.Resolve(scene);
+        Assert.Equal(2, CoaxialGroup.Group(scene, resolved, roots[0].Id));
+
+        // 锁紧第一个接杆支架的锁紧螺丝
+        var lockDef = PartAdjustments.For(roots[0]).Single();
+        PartAdjustments.Nudge(roots[0], lockDef, 1);
+
+        double x0 = roots[0].Pos.X, y0 = roots[0].Pos.Y;
+        Assert.False(CoaxialGroup.Rotate(scene, resolved, roots[1].Id, 90, out var reason));
+        Assert.NotNull(reason);
+        Assert.Equal(x0, roots[0].Pos.X, 3);   // 转不动 → 原地
+        Assert.Equal(y0, roots[0].Pos.Y, 3);
+        Assert.Equal(0, scene.Parts.First(p => p.Kind == PartKind.Mount).GetDouble("yaw"), 3);
+    }
 }
 
 /// <summary>

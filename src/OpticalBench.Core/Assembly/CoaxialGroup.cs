@@ -14,6 +14,9 @@ public static class CoaxialGroup
     /// <summary>根零件上保存同轴组号的参数名。</summary>
     public const string ParamKey = "axisGroup";
 
+    /// <summary>「拖动时整组联动」的可选开关（布尔，存在各根零件上；默认没有 = 关闭 → 拖动只动当前这一条）。</summary>
+    public const string LinkParam = "axisLinked";
+
     /// <summary>某个实体（零件或光学件）所在装配体的根零件 id；散件 = 它自己（不是零件时也给原 id）。</summary>
     public static string RootIdOf(Scene scene, string entityId)
     {
@@ -110,10 +113,171 @@ public static class CoaxialGroup
         if (gid is null) return 0;
         var roots = RootsInGroup(scene, gid);
         foreach (var rid in roots)
-            if (scene.FindPart(rid) is { } root) root.Params.Remove(ParamKey);
+            if (scene.FindPart(rid) is { } root)
+            {
+                root.Params.Remove(ParamKey);
+                root.Params.Remove(LinkParam);
+            }
         return roots.Count;
+    }
+
+    /// <summary>这组当前是否开了「拖动 / 步进时整组联动」（默认关闭：只动拖到的那一条）。</summary>
+    public static bool IsLinked(Scene scene, string entityId)
+    {
+        var gid = GroupIdOf(scene, entityId);
+        if (gid is null) return false;
+        var roots = RootsInGroup(scene, gid);
+        return roots.Count > 0 && scene.FindPart(roots[0]) is { } first && first.GetBool(LinkParam, false);
+    }
+
+    /// <summary>开 / 关同轴组的「整组联动」可选开关（写到组内所有根零件）。</summary>
+    public static void SetLinked(Scene scene, string entityId, bool on)
+    {
+        var gid = GroupIdOf(scene, entityId);
+        if (gid is null) return;
+        foreach (var rid in RootsInGroup(scene, gid))
+            if (scene.FindPart(rid) is { } root)
+            {
+                if (on) root.Params.Set(LinkParam, true);
+                else root.Params.Remove(LinkParam);
+            }
     }
 
     /// <summary>新组号。</summary>
     public static string NewGroupId() => "ag" + Guid.NewGuid().ToString("N")[..8];
+
+    /// <summary>
+    /// 这组的「笼杆方向 / 光轴方向」（桌面平面内的单位向量）：取该装配体上已追迹光学件的光轴 W。
+    /// 同轴组里的装配体只能沿这个方向滑动（平移约束）。
+    /// </summary>
+    public static System.Numerics.Vector3 AxisDirection(Scene scene, ResolvedScene resolved, string entityId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        var opticId = TracedOpticOf(scene, resolved, entityId);
+        if (opticId is not null && resolved.Optic(opticId) is { } o)
+        {
+            var w = ElementBasis.Of(o.Pos, o.Yaw, o.Pitch, o.Roll, o.FaceBase).W;
+            var flat = new System.Numerics.Vector3(w.X, w.Y, 0f);
+            if (flat.LengthSquared() > 1e-6f) return System.Numerics.Vector3.Normalize(flat);
+        }
+        return new System.Numerics.Vector3(1f, 0f, 0f);
+    }
+
+    /// <summary>
+    /// 把一次位移 (dx, dy) 投影到组的轴方向（光轴 / 笼杆方向）：编了组的装配体只能沿轴滑动，垂直分量被丢掉。
+    /// 不在同轴组里时原样返回。
+    /// </summary>
+    public static (double Dx, double Dy) AlongAxis(Scene scene, ResolvedScene resolved, string entityId, double dx, double dy)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        if (GroupIdOf(scene, entityId) is null) return (dx, dy);
+        var a = AxisDirection(scene, resolved, entityId);
+        double t = dx * a.X + dy * a.Y;
+        return (t * a.X, t * a.Y);
+    }
+
+    /// <summary>根零件子树里的第一根接杆（没有则 null）。</summary>
+    private static Part? PostUnder(Scene scene, string rootId)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootId);
+        int guard = 0;
+        while (stack.Count > 0 && guard++ < 128)
+        {
+            var id = stack.Pop();
+            foreach (var child in scene.ChildrenOf(id))
+            {
+                if (child.Kind == PartKind.Post) return child;
+                stack.Push(child.Id);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>组内有没有锁紧的接杆支架（锁紧螺丝拧着 → 整组转不动）。返回那个支架的名字或 null。</summary>
+    public static string? LockedHolderName(Scene scene, string groupId)
+    {
+        foreach (var rid in RootsInGroup(scene, groupId))
+        {
+            var post = PostUnder(scene, rid);
+            if (post is null || !AssemblyResolver.IsPostLocked(scene, post.Id)) continue;
+            var holder = post.ParentId is null ? null : scene.FindPart(post.ParentId);
+            return holder?.Name ?? post.Name;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 整组绕竖直轴（过组中心＝各装配体轴线的均值）旋转 <paramref name="deltaDeg"/> 度（俯视逆时针为正）。
+    /// 受接杆支架锁紧约束：组内任一接杆支架锁着就转不动（返回 false + 原因）。
+    /// 旋转时每条装配体的位置绕中心转，镜架 / 光学件的方位角跟着加同一个角度（笼杆仍保持对齐）。
+    /// </summary>
+    public static bool Rotate(Scene scene, ResolvedScene resolved, string entityId, double deltaDeg, out string? reason)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        reason = null;
+        var gid = GroupIdOf(scene, entityId);
+        if (gid is null) { reason = "还没有编为同轴组"; return false; }
+        var roots = RootsInGroup(scene, gid);
+        if (roots.Count < 2) { reason = "同轴组里只有一条装配体"; return false; }
+
+        var locked = LockedHolderName(scene, gid);
+        if (locked is not null)
+        {
+            reason = $"「{locked}」的锁紧螺丝拧着：松开后才能整组旋转";
+            return false;
+        }
+
+        var members = new List<Part>();
+        double cx = 0, cy = 0;
+        foreach (var rid in roots)
+        {
+            if (scene.FindPart(rid) is not { } root) continue;
+            members.Add(root);
+            cx += root.Pos.X; cy += root.Pos.Y;
+        }
+        if (members.Count < 2) { reason = "同轴组里只有一条装配体"; return false; }
+        cx /= members.Count; cy /= members.Count;
+
+        double rad = deltaDeg * Math.PI / 180.0, cs = Math.Cos(rad), sn = Math.Sin(rad);
+        foreach (var root in members)
+        {
+            double dx = root.Pos.X - cx, dy = root.Pos.Y - cy;
+            root.Pos = new System.Numerics.Vector3(
+                (float)(cx + dx * cs - dy * sn),
+                (float)(cy + dx * sn + dy * cs),
+                0f);
+            // 镜架方位角
+            foreach (var part in Subtree(scene, root.Id))
+                if (part.Kind == PartKind.Mount)
+                    part.Params.Set("yaw", part.GetDouble("yaw", 0d) + deltaDeg);
+            // 光学件方位角
+            foreach (var el in scene.Elements)
+            {
+                if (el.MountPartId is null) continue;
+                if (!string.Equals(AssemblyResolver.RootOf(scene, el.MountPartId), root.Id, StringComparison.Ordinal)) continue;
+                var o = resolved.Optic(el.Id);
+                if (o is null) continue;
+                el.Yaw = o.Yaw + deltaDeg;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>根零件子树里的全部零件（含根自己）。</summary>
+    private static IEnumerable<Part> Subtree(Scene scene, string rootId)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootId);
+        int guard = 0;
+        while (stack.Count > 0 && guard++ < 128)
+        {
+            var id = stack.Pop();
+            if (scene.FindPart(id) is { } p) yield return p;
+            foreach (var c in scene.ChildrenOf(id)) stack.Push(c.Id);
+        }
+    }
 }

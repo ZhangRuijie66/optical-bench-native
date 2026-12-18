@@ -378,16 +378,28 @@ public sealed partial class MainPage
             AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
             {
                 double d = v - part.Pos.X;
-                part.Pos = new Vector3((float)v, part.Pos.Y, 0f);
-                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, d, 0);
+                double ddx = d, ddy = 0d;
+                // 同轴组：只能沿光轴（笼杆）方向滑 → 位移投影到轴方向
+                if (part.ParentId is null && _resolved is not null && CoaxialGroup.GroupIdOf(_scene, part.Id) is not null)
+                    (ddx, ddy) = CoaxialGroup.AlongAxis(_scene, _resolved, part.Id, d, 0d);
+                part.Pos = new Vector3(
+                    (float)Math.Clamp(part.Pos.X + ddx, -TableHalfX, TableHalfX),
+                    (float)Math.Clamp(part.Pos.Y + ddy, -TableHalfY, TableHalfY), 0f);
+                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
             });
             AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
                 double d = v - part.Pos.Y;
-                part.Pos = new Vector3(part.Pos.X, (float)v, 0f);
-                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, 0, d);
+                double ddx = 0d, ddy = d;
+                // 同轴组：只能沿光轴（笼杆）方向滑 → 位移投影到轴方向
+                if (part.ParentId is null && _resolved is not null && CoaxialGroup.GroupIdOf(_scene, part.Id) is not null)
+                    (ddx, ddy) = CoaxialGroup.AlongAxis(_scene, _resolved, part.Id, 0d, d);
+                part.Pos = new Vector3(
+                    (float)Math.Clamp(part.Pos.X + ddx, -TableHalfX, TableHalfX),
+                    (float)Math.Clamp(part.Pos.Y + ddy, -TableHalfY, TableHalfY), 0f);
+                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
             });
@@ -477,7 +489,28 @@ public sealed partial class MainPage
 
         PropsHost.Children.Add(GroupHeader("同轴组"));
         if (gid is not null)
-            NoteLine($"已编为一组：{members} 条装配体（拖动 / 步进任一条，整组一起平移）");
+        {
+            NoteLine($"已编为一组：{members} 条装配体（默认拖动只动当前这一条）");
+            var linkBox = new CheckBox
+            {
+                Content = "拖动 / 步进时整组联动（可选，默认关）",
+                IsChecked = CoaxialGroup.IsLinked(_scene, entityId),
+                FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+            };
+            linkBox.Click += (_, _) =>
+            {
+                bool on = linkBox.IsChecked == true;
+                CoaxialGroup.SetLinked(_scene, entityId, on);
+                _statusExtra = on ? "同轴联动已开：拖动 / 步进任一条，整组一起平移" : "同轴联动已关：只动当前这一条装配体";
+                UpdateStatus();
+            };
+            PropsHost.Children.Add(linkBox);
+
+            // 整组绕竖直轴旋转（受接杆支架锁紧约束：锁着转不动）
+            ActionButton("整组绕竖直轴转 −5°", () => RotateCoaxialGroup(entityId, -5));
+            ActionButton("整组绕竖直轴转 ＋5°", () => RotateCoaxialGroup(entityId, +5));
+            NoteLine("编组后只能沿光轴 / 笼杆方向滑动；整组旋转受接杆支架锁紧约束（锁着要先松开锁紧螺丝）");
+        }
 
         if (roots.Count >= 2 && (gid is null || roots.Count > members))
         {
@@ -485,7 +518,7 @@ public sealed partial class MainPage
             ActionButton(label, () =>
             {
                 int n = CoaxialGroup.Group(_scene, AssemblyResolver.Resolve(_scene), entityId, gid);
-                _statusExtra = n > 0 ? $"已把 {n} 条同轴装配体编成一组：拖动任意一条整组平移" : "没有可以编组的同轴装配体";
+                _statusExtra = n > 0 ? $"已把 {n} 条同轴装配体编成一组（联动默认关：要整组动请勾选「整组联动」）" : "没有可以编组的同轴装配体";
                 Refresh(true);
             });
         }
@@ -498,6 +531,19 @@ public sealed partial class MainPage
                 Refresh(true);
             });
         }
+    }
+
+    /// <summary>整组绕竖直轴旋转 ±deg（绕组中心）；受接杆支架锁紧约束（有锁着的支架就转不动并提示）。</summary>
+    private void RotateCoaxialGroup(string entityId, double deg)
+    {
+        if (!CoaxialGroup.Rotate(_scene, AssemblyResolver.Resolve(_scene), entityId, deg, out var reason))
+        {
+            _statusExtra = reason ?? "整组旋转失败";
+            UpdateStatus();
+            return;
+        }
+        _statusExtra = $"整组绕竖直轴转了 {deg:+0;-0}°";
+        Refresh(true);
     }
 
     /// <summary>

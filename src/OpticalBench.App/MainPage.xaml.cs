@@ -989,7 +989,7 @@ public sealed partial class MainPage : Page
             : _scene.FindById(targetId)?.Pos ?? Vector3.Zero;
         // 同轴组：记下组内其它装配体根的起点位置（拖动时一起平移，保持相对位置）
         _dragGroupStarts.Clear();
-        if (isPart && CoaxialGroup.GroupIdOf(_scene, targetId) is { } dragGroupId)
+        if (isPart && CoaxialGroup.IsLinked(_scene, targetId) && CoaxialGroup.GroupIdOf(_scene, targetId) is { } dragGroupId)
             foreach (var rid in CoaxialGroup.RootsInGroup(_scene, dragGroupId))
                 if (rid != targetId && _scene.FindPart(rid) is { } rp0) _dragGroupStarts[rid] = rp0.Pos;
         _planeStart = CameraMath.ScreenToPlane(_camera, (float)p.Position.X, (float)p.Position.Y,
@@ -1075,6 +1075,13 @@ public sealed partial class MainPage : Page
 
                 if (_dragIsPart)
                 {
+                    // 同轴组：编了组的装配体只能沿着笼杆 / 光轴方向滑动（把位移投影到轴方向，垂直分量丢掉）
+                    if (_resolved is not null && CoaxialGroup.GroupIdOf(_scene, _dragId) is not null)
+                    {
+                        var (ax, ay) = CoaxialGroup.AlongAxis(_scene, _resolved, _dragId, nx - _dragStartPos.X, ny - _dragStartPos.Y);
+                        nx = Math.Clamp(Math.Round(_dragStartPos.X + ax, 2), -TableHalfX, TableHalfX);
+                        ny = Math.Clamp(Math.Round(_dragStartPos.Y + ay, 2), -TableHalfY, TableHalfY);
+                    }
                     if (_scene.FindPart(_dragId) is { } part) part.Pos = new Vector3((float)nx, (float)ny, 0f);
                     // 同轴组：组内其它装配体根按同一位移（以拖动起点快照算）一起平移
                     if (_dragGroupStarts.Count > 0)
@@ -1359,6 +1366,13 @@ public sealed partial class MainPage : Page
             }
 
             case "yaw":
+                // 编了同轴组的：方位角步进 = 整组绕竖直轴转（受接杆支架锁紧约束）
+                if (_resolved is not null && CoaxialGroup.GroupIdOf(_scene, id) is not null)
+                {
+                    if (!CoaxialGroup.Rotate(_scene, _resolved, id, d, out var rotReason))
+                        _statusExtra = rotReason ?? "整组转不动";
+                    break;
+                }
                 if (el is not null) el.Yaw += d;
                 else if (part?.Kind == PartKind.Mount) part.Params.Set("yaw", part.GetDouble("yaw", 0d) + d);
                 break;
@@ -1381,6 +1395,9 @@ public sealed partial class MainPage : Page
         if (isPart)
         {
             if (_scene.FindPart(targetId) is not { } part) return;
+            // 同轴组：只能沿光轴（笼杆）方向滑 → 位移投影到轴方向
+            if (_resolved is not null && CoaxialGroup.GroupIdOf(_scene, targetId) is not null)
+                (dx, dy) = CoaxialGroup.AlongAxis(_scene, _resolved, targetId, dx, dy);
             double ox = part.Pos.X, oy = part.Pos.Y;
             part.Pos = new Vector3(
                 (float)Math.Clamp(part.Pos.X + dx, -TableHalfX, TableHalfX),
@@ -1402,6 +1419,7 @@ public sealed partial class MainPage : Page
     private void ShiftCoaxialGroupPeers(string rootId, double dx, double dy)
     {
         if (dx == 0 && dy == 0) return;
+        if (!CoaxialGroup.IsLinked(_scene, rootId)) return;   // 联动是可选项：默认关 → 只动当前这一条
         if (CoaxialGroup.GroupIdOf(_scene, rootId) is not { } gid) return;
         foreach (var rid in CoaxialGroup.RootsInGroup(_scene, gid))
         {
