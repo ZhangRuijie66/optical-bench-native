@@ -110,7 +110,12 @@ public sealed partial class MainPage
         }
         var el = _scene.FindById(_dragId);
         if (el is not null && el.MountPartId is null)
+        {
             _attachCandidateId = AssemblyResolver.FindMountTargetForOptic(_scene, resolved, _dragId, dropWorld);
+            // 没有现成镜架可落？附近若有一根还没装镜架的接杆，就落到它上面（松手时自动配一个镜架）。
+            if (_attachCandidateId is null)
+                _attachCandidateId = AutoMount.FindBarePostTarget(_scene, resolved, _dragId, dropWorld);
+        }
     }
 
     /// <summary>松手：把拖着的零件 / 光学件装到高亮的目标上。</summary>
@@ -135,8 +140,23 @@ public sealed partial class MainPage
         }
 
         var el = _scene.FindById(_dragId);
-        var mount = _scene.FindPart(_attachCandidateId);
-        if (el is null || mount is null) return;
+        var target = _scene.FindPart(_attachCandidateId);
+        if (el is null || target is null) return;
+
+        // 落在空接杆上：自动配一个默认镜架（激光 → 光源壳体托架）装上，再把光学件装进它。
+        if (target.Kind == PartKind.Post)
+        {
+            var created = AutoMount.TryMountOnPost(_scene, el.Id, target.Id);
+            if (created is not null)
+            {
+                _statusExtra = $"已把 {el.Name} 装进新配的 {created.Name}，并接到 {target.Name} 上";
+                SnapNewlyTraced(tracedBefore);
+            }
+            else _statusExtra = $"{el.Name} 没有能配上的默认镜架";
+            return;
+        }
+
+        var mount = target;
         if (AssemblyRules.CanMountOptic(_scene, mount, el, out var why))
         {
             AssemblyRules.MountOptic(el, mount);
@@ -157,10 +177,15 @@ public sealed partial class MainPage
         var resolved = AssemblyResolver.Resolve(_scene);
         foreach (var optic in resolved.Optics.Values.Where(o => o.Traced && !tracedBefore.Contains(o.Id)).ToArray())
         {
+            if (CoaxialAxis.CommonAxisZ(_scene, resolved, optic.Id) is null) continue;   // 台上还没有别的光学件
             if (CoaxialAxis.SnapToCommonAxis(_scene, resolved, optic.Id))
             {
                 _statusExtra += " · 已对齐到共同光轴";
                 resolved = AssemblyResolver.Resolve(_scene);
+            }
+            else
+            {
+                _statusExtra += " · 高度够不到共同光轴（未对齐）";
             }
         }
     }

@@ -420,7 +420,9 @@ public static class AssemblyResolver
             var state = resolved.Part(mount.Id);
             if (state is null) continue;
 
-            double dx = state.Center.X - dropWorld.X, dy = state.Center.Y - dropWorld.Y;
+            // 按镜架的轴线位置（= 它在接杆上 / 桌面上的落点）算距离：光源壳体托架的「中心」是发光点，
+            // 在轴线前方 44 mm，用中心算会让「把激光拖到接杆/壳体上」够不着。
+            double dx = state.Axis.X - dropWorld.X, dy = state.Axis.Y - dropWorld.Y;
             double distance = Math.Sqrt(dx * dx + dy * dy);
             if (distance > threshold) continue;
             if (distance < bestDistance)

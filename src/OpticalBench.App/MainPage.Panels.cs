@@ -567,6 +567,7 @@ public sealed partial class MainPage
         {
             NoteLine("还没装进镜架：把它拖到镜架上即可装配（装到接杆上之后才参与追迹）");
             AddMountSection(el);
+            AddAutoMountSection(el);
         }
 
         // 位姿
@@ -664,6 +665,51 @@ public sealed partial class MainPage
             AssemblyRules.MountOptic(el, mount);
             _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
             SnapNewlyTraced(TracedOpticIds());
+            Refresh(true);
+        });
+    }
+
+    /// <summary>
+    /// 还有没装镜架的接杆时：给一个「装到接杆」入口——自动配默认镜架（激光 → 光源壳体托架）装上，
+    /// 和把光学件拖到空接杆上是同一条路（AutoMount）。
+    /// </summary>
+    private void AddAutoMountSection(OpticalElement el)
+    {
+        string? defaultKey = AutoMount.DefaultMountKeyFor(el);
+        if (defaultKey is null) return;
+
+        var posts = _scene.Parts
+            .Where(p => p.Kind == PartKind.Post && p.Visible &&
+                        !_scene.ChildrenOf(p.Id).Any(c => c.Kind == PartKind.Mount))
+            .ToArray();
+        if (posts.Length == 0) return;
+
+        PropsHost.Children.Add(GroupHeader("装到接杆"));
+        var row = FieldRow("接杆");
+        var combo = new ComboBox
+        {
+            ItemsSource = posts.Select(p => p.Name).ToArray(),
+            SelectedIndex = 0,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
+        row.Children.Add(combo);
+        PropsHost.Children.Add(row);
+        NoteLine($"空接杆上会自动配 {PartLibrary.Get(defaultKey).Label}");
+
+        ActionButton("装到接杆", () =>
+        {
+            if (combo.SelectedIndex < 0 || combo.SelectedIndex >= posts.Length) return;
+            var post = posts[combo.SelectedIndex];
+            var tracedBefore = TracedOpticIds();
+            var created = AutoMount.TryMountOnPost(_scene, el.Id, post.Id);
+            if (created is null)
+            {
+                _statusExtra = $"{el.Name} 没有能配上的默认镜架";
+                UpdateStatus();
+                return;
+            }
+            _statusExtra = $"已把 {el.Name} 装进新配的 {created.Name}，并接到 {post.Name} 上";
+            SnapNewlyTraced(tracedBefore);
             Refresh(true);
         });
     }
