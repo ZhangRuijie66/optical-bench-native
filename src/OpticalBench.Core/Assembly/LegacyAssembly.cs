@@ -68,6 +68,8 @@ public static class LegacyAssembly
                 screw.ParentId = clamp.Id;
                 screw.Params.Set("screwR", el.GetDouble("screwR", ForkClamp.DefaultScrewR));
                 screw.Params.Set("fixed", el.GetBool("forkFixed", true));
+                // 旧存档的压块角度按网站那套孔阵算的；换算到当前台面格点，保证已拧紧的螺丝正对孔。
+                if (screw.GetBool("fixed", false)) ClampRig.Realign(clamp, screw, origin);
             }
         }
         return true;

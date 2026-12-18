@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using OpticalBench.Core.Model;
+using OpticalBench.Core.Render;
 
 namespace OpticalBench.Core.Assembly;
 
@@ -57,12 +58,23 @@ public static class ForkClamp
     /// <summary>压块腰形槽允许的螺丝轴心半径范围（mm），app.js:460。</summary>
     public static (double Min, double Max) SlotRange => (27.6, 57.5);
 
-    /// <summary>台面 25 mm 孔阵的范围（mm），app.js:462 的 TABLE_HOLES。</summary>
-    public const double HolePitch = 25;
-    public const double HoleX0 = -575;
-    public const double HoleX1 = 575;
-    public const double HoleY0 = -375;
-    public const double HoleY1 = 375;
+    /// <summary>
+    /// 台面孔阵（mm）。格点与渲染器画孔用的完全是同一套：孔心 = −台面尺寸/2 + 孔距/2 + k·孔距，
+    /// 也就是四边各留半个孔距（1200×800 的板子上孔在 ±12.5 + 25n）。
+    /// <para>
+    /// 旧实现沿用网站的 TABLE_HOLES（−575…575 步长 25，整数倍 25），与渲染器画的孔差半个孔距，
+    /// 螺丝会落在两个孔之间——这里改成从 <see cref="TableSpec.Default"/> 推导，保证「拧上」后螺丝正对孔。
+    /// </para>
+    /// </summary>
+    public static double HolePitch => TableSpec.Default.HolePitch;
+
+    /// <summary>第一个孔（最左 / 最下）的中心坐标。</summary>
+    public static double HoleOriginX => -TableSpec.Default.SizeX * 0.5 + HolePitch * 0.5;
+    public static double HoleOriginY => -TableSpec.Default.SizeY * 0.5 + HolePitch * 0.5;
+
+    /// <summary>两个方向上的孔数（与着色器 floor(尺寸 / 孔距) 一致）。</summary>
+    public static int HoleCountX => Math.Max(1, (int)Math.Floor(TableSpec.Default.SizeX / HolePitch + 1e-4));
+    public static int HoleCountY => Math.Max(1, (int)Math.Floor(TableSpec.Default.SizeY / HolePitch + 1e-4));
 
     /// <summary>卸下动画时长（ms），app.js:559。</summary>
     public const double RemoveDurationMs = 950;
@@ -126,33 +138,47 @@ public static class ForkClamp
     /// <param name="axisCenter">支架轴线位置（只取 X/Y）</param>
     /// <param name="currentAngleDeg">当前压块转角（度）</param>
     public static ForkState? NearestHole(Vector3 axisCenter, double currentAngleDeg) =>
-        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, ScrewR0);
+        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, ScrewR0, strict: false);
 
-    /// <summary>带上当前螺丝半径的最近孔位（零件层 <c>ClampRig</c> 用；半径作为次优排序项）。</summary>
+    /// <summary>带上当前螺丝半径的最近孔位（半径作为次优排序项）。</summary>
     public static ForkState? NearestHole(Vector3 axisCenter, double currentAngleDeg, double currentScrewR) =>
-        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, currentScrewR);
+        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, currentScrewR, strict: false);
+
+    /// <summary>
+    /// 只在压块槽口可滑范围内找孔，够不到任何孔时返回 null（不做放宽兜底）。
+    /// 零件层的「拧上」用它：找不到孔就不拧，避免把螺丝停在两个孔之间；
+    /// 返回的半径就是孔到轴线的真实距离，螺丝会正落在孔上。
+    /// </summary>
+    public static ForkState? NearestHoleInSlot(Vector3 axisCenter, double currentAngleDeg, double currentScrewR) =>
+        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, currentScrewR, strict: true);
 
     /// <summary>候选孔位（内部用）。</summary>
     private readonly record struct HoleHit(double X, double Y, double R, double Ang);
 
     /// <summary>同 <see cref="NearestHole(Vector3, double)"/>，但带上当前螺丝半径做次优排序（网站原签名，4 参）。</summary>
-    private static ForkState? NearestHoleCore(double bx, double by, double curAngleDeg, double curR)
+    private static ForkState? NearestHoleCore(double bx, double by, double curAngleDeg, double curR, bool strict)
     {
         var (rMin, rMax) = SlotRange;
+        double p = HolePitch;
+        double ox = HoleOriginX, oy = HoleOriginY;
+        int nx = HoleCountX, ny = HoleCountY;
+        double kc = JsRound((bx - ox) / p);
+        double mc = JsRound((by - oy) / p);
 
         HoleHit? Scan(double lo, double hi)
         {
-            double p = HolePitch;
-            double xc = JsRound(bx / p) * p;
-            double yc = JsRound(by / p) * p;
             HoleHit? best = null;
             double bestScore = double.PositiveInfinity;
-            for (double ix = xc - 3 * p; ix <= xc + 3 * p; ix += p)
+            for (double k = kc - 3; k <= kc + 3; k++)
             {
-                if (ix < HoleX0 || ix > HoleX1) continue;
-                for (double iy = yc - 3 * p; iy <= yc + 3 * p; iy += p)
+                int ki = (int)k;
+                if (ki < 0 || ki >= nx) continue;
+                double ix = ox + ki * p;
+                for (double m = mc - 3; m <= mc + 3; m++)
                 {
-                    if (iy < HoleY0 || iy > HoleY1) continue;
+                    int mi = (int)m;
+                    if (mi < 0 || mi >= ny) continue;
+                    double iy = oy + mi * p;
                     double dx = ix - bx, dy = iy - by;
                     double r = Math.Sqrt(dx * dx + dy * dy);
                     if (r < lo || r > hi) continue;
@@ -169,10 +195,12 @@ public static class ForkClamp
             return best;
         }
 
-        var hit = Scan(rMin - 0.05, rMax + 0.05) ?? Scan(15, 75);
+        var hit = strict
+            ? Scan(rMin, rMax)                       // 严格：半径不钳制，螺丝正落孔上
+            : Scan(rMin - 0.05, rMax + 0.05) ?? Scan(15, 75);
         if (hit is null) return null;
         var h = hit.Value;
-        var rClamped = Math.Max(rMin, Math.Min(rMax, h.R));
+        var rClamped = strict ? h.R : Math.Max(rMin, Math.Min(rMax, h.R));
         return new ForkState(Mod360(h.Ang), rClamped, true);
     }
 
@@ -252,7 +280,8 @@ public static class ForkClamp
     private static void RealignCore(OpticalElement el, Vector3 axisCenter)
     {
         var hole = NearestHoleCore(axisCenter.X, axisCenter.Y,
-            el.GetDouble("forkAngle", DefaultForkAngle), el.GetDouble("screwR", DefaultScrewR));
+            el.GetDouble("forkAngle", DefaultForkAngle), el.GetDouble("screwR", DefaultScrewR),
+            strict: false);
         if (hole is null) return;
         var ang = Mod360(hole.AngleDeg);
         var (rMin, rMax) = SlotRange;
@@ -304,7 +333,7 @@ public static class ForkClamp
 
         var curAngle = el.GetDouble("forkAngle", DefaultForkAngle);
         var curR = el.GetDouble("screwR", DefaultScrewR);
-        var hole = NearestHoleCore(axisCenter.X, axisCenter.Y, curAngle, curR);
+        var hole = NearestHoleCore(axisCenter.X, axisCenter.Y, curAngle, curR, strict: false);
         if (hole is null) return;
 
         var (rMin, rMax) = SlotRange;

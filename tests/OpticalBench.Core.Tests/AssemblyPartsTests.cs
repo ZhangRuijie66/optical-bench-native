@@ -1,6 +1,7 @@
 using System.Numerics;
 using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Catalog;
+using OpticalBench.Core.Geometry;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Presets;
 using OpticalBench.Core.Serialization;
@@ -336,9 +337,68 @@ public class AssemblyPartsTests
         screw.Params.Set("fixed", true);
         ClampRig.Realign(clamp, screw, axis);
         var state = ClampRig.ReadState(clamp, screw);
-        var hole = ForkClamp.NearestHole(axis, state.AngleDeg, state.ScrewR);
+        var hole = ForkClamp.NearestHoleInSlot(axis, state.AngleDeg, state.ScrewR);
         Assert.NotNull(hole);
         AssertClose(hole!.AngleDeg, state.AngleDeg, 0.05);
+    }
+
+    [Fact]
+    public void FixedScrew_LandsExactlyOnATableHole()
+    {
+        var rnd = new Random(20261218);
+        int checkedCount = 0;
+        for (int i = 0; i < 400; i++)
+        {
+            var axis = new Vector3(rnd.Next(-500, 500), rnd.Next(-300, 300), 0);
+            var h = ForkClamp.NearestHoleInSlot(axis, rnd.NextDouble() * 360, ForkClamp.DefaultScrewR);
+            if (h is null) continue;
+            checkedCount++;
+
+            double x = axis.X + h.ScrewR * Math.Cos(h.AngleDeg * Math.PI / 180);
+            double y = axis.Y + h.ScrewR * Math.Sin(h.AngleDeg * Math.PI / 180);
+            double gx = ForkClamp.HoleOriginX
+                        + Math.Round((x - ForkClamp.HoleOriginX) / ForkClamp.HolePitch) * ForkClamp.HolePitch;
+            double gy = ForkClamp.HoleOriginY
+                        + Math.Round((y - ForkClamp.HoleOriginY) / ForkClamp.HolePitch) * ForkClamp.HolePitch;
+
+            Assert.True(Math.Abs(x - gx) < 0.02 && Math.Abs(y - gy) < 0.02,
+                $"轴线 ({axis.X},{axis.Y}) 的螺丝落在 ({x:0.###},{y:0.###})，不在孔阵上（最近孔心 {gx},{gy}）");
+        }
+        Assert.True(checkedCount > 350, $"400 个位置里只有 {checkedCount} 个找到了孔");
+    }
+
+    [Fact]
+    public void UnloadedScrew_HoversAboveClamp_AndStaysVisible()
+    {
+        var scene = new Scene();
+        var holder = AddPart(scene, "PH100");
+        var clamp = AddPart(scene, "CF125C");
+        var screw = AddPart(scene, "CF125C-SCREW");
+        AssemblyRules.Attach(clamp, holder);
+        AssemblyRules.Attach(screw, clamp);
+
+        var axis = AssemblyResolver.Resolve(scene).Part(holder.Id)!.Axis;
+
+        // 拧上：螺丝落在槽里
+        ClampRig.BeginFix(clamp, screw, axis);
+        int guard = 0;
+        while (ClampRig.Advance(clamp, screw, 0.05) && guard++ < 200) { }
+        Assert.True(ClampRig.ReadState(clamp, screw).Fixed);
+
+        var fixedMeshes = PartMeshes.Build(scene, AssemblyResolver.Resolve(scene), screw, isDark: false);
+        Assert.NotEmpty(fixedMeshes);
+        float fixedMinZ = fixedMeshes.Min(m => m.Positions.Min(p => p.Z));
+
+        // 拧出：螺丝不消失，悬在压块上方
+        ClampRig.BeginUnload(clamp, screw);
+        guard = 0;
+        while (ClampRig.Advance(clamp, screw, 0.05) && guard++ < 200) { }
+        Assert.False(ClampRig.ReadState(clamp, screw).Fixed);
+
+        var hoverMeshes = PartMeshes.Build(scene, AssemblyResolver.Resolve(scene), screw, isDark: false);
+        Assert.NotEmpty(hoverMeshes);
+        float hoverMinZ = hoverMeshes.Min(m => m.Positions.Min(p => p.Z));
+        AssertClose(fixedMinZ + ClampRig.HoverLift, hoverMinZ, 0.05);
     }
 
     // ── 拖放装配 ─────────────────────────────────────────────────────────────

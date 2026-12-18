@@ -44,6 +44,22 @@ public class AssemblyTests
         AssertClose(expected.Z, actual.Z, tol);
     }
 
+    /// <summary>
+    /// 台面孔阵上的一个孔心。格点与渲染器一致：孔心 = −尺寸/2 + 孔距/2 + k·孔距
+    /// （1200×800 的板子上孔在 ±12.5 + 25n，四边各留半个孔距）。
+    /// </summary>
+    private static readonly Vector3 HoleAxis = new(12.5f, 12.5f, 0f);
+
+    [Fact]
+    public void HoleLattice_MatchesTableSpec()
+    {
+        var table = OpticalBench.Core.Render.TableSpec.Default;
+        AssertClose(-table.SizeX * 0.5 + table.HolePitch * 0.5, ForkClamp.HoleOriginX);
+        AssertClose(-table.SizeY * 0.5 + table.HolePitch * 0.5, ForkClamp.HoleOriginY);
+        Assert.Equal(48, ForkClamp.HoleCountX);
+        Assert.Equal(32, ForkClamp.HoleCountY);
+    }
+
     // ---- 支架自动选型 ----
 
     [Theory]
@@ -368,7 +384,7 @@ public class AssemblyTests
     [Fact]
     public void NearestHole_AtAngle45_FindsDiagonalHole()
     {
-        var h = ForkClamp.NearestHole(new Vector3(0, 0, 0), 45);
+        var h = ForkClamp.NearestHole(HoleAxis, 45);
         Assert.NotNull(h);
         AssertClose(45, h!.AngleDeg, 1e-6);
         AssertClose(35.355339059, h.ScrewR, 1e-6);       // 孔 (25, 25) 的半径
@@ -381,7 +397,7 @@ public class AssemblyTests
     [InlineData(180.0)]
     public void NearestHole_AxisAlignedAngles_FindAxisAlignedHole(double ang)
     {
-        var h = ForkClamp.NearestHole(new Vector3(0, 0, 0), ang)!;
+        var h = ForkClamp.NearestHole(HoleAxis, ang)!;
         AssertClose(ang, h.AngleDeg, 1e-6);
         AssertClose(50, h.ScrewR, 1e-6);                  // (±50, 0) / (0, ±50)
     }
@@ -390,7 +406,7 @@ public class AssemblyTests
     public void NearestHole_AngleDifferenceWins_OverRadiusDistance()
     {
         // 角度 30°：候选 (50,25)=26.565°（角度差 3.43°） → 比 (50,0)=0°（差 30°）优先
-        var h = ForkClamp.NearestHole(new Vector3(0, 0, 0), 30)!;
+        var h = ForkClamp.NearestHole(HoleAxis, 30)!;
         AssertClose(26.5650511771, h.AngleDeg, 1e-6);
         AssertClose(55.9016994375, h.ScrewR, 1e-6);
     }
@@ -410,15 +426,15 @@ public class AssemblyTests
         }
 
         // 角度 0 时最近的方向孔是 (50,0)（r=50 在槽内）；(25,0) 的 r=25 在槽口下界之外 → 不会被选中
-        var hh = ForkClamp.NearestHole(new Vector3(0, 0, 0), 0)!;
+        var hh = ForkClamp.NearestHole(HoleAxis, 0)!;
         AssertClose(50, hh.ScrewR, 1e-6);
     }
 
     [Fact]
     public void NearestHole_IsTranslationInvariant_OnTheHoleLattice()
     {
-        var a = ForkClamp.NearestHole(new Vector3(0, 0, 0), 45)!;
-        var b = ForkClamp.NearestHole(new Vector3(25, 0, 0), 45)!;   // 平移一个孔距 → 结果平移
+        var a = ForkClamp.NearestHole(HoleAxis, 45)!;
+        var b = ForkClamp.NearestHole(HoleAxis + new Vector3(25, 0, 0), 45)!;   // 平移一个孔距 → 结果平移
         AssertClose(a.AngleDeg, b.AngleDeg, 1e-6);
         AssertClose(a.ScrewR, b.ScrewR, 1e-6);
     }
@@ -470,6 +486,7 @@ public class AssemblyTests
     public void BeginFix_AfterUnload_TurnsToNearestHole_ThenScrewDrivesIn()
     {
         var el = Lens();
+        el.Pos = HoleAxis + new Vector3(0, 0, 100);   // 轴线落在孔阵的一个孔心上
         el.Params.Set("forkAngle", 30.0);     // 当前转角 30°，最近孔在该角度附近
         el.Params.Set("forkFixed", false);     // 螺丝已卸下
 
@@ -504,7 +521,7 @@ public class AssemblyTests
     public void Realign_FixedElement_SnapsToNearestHole_OnlyWhenFixed()
     {
         var el = Lens();                             // 默认 forkAngle=45, screwR=41.72, forkFixed=true
-        el.Pos = new Vector3(0, 0, 100);
+        el.Pos = HoleAxis + new Vector3(0, 0, 100);  // 轴线落在孔阵的一个孔心上
         ForkClamp.Realign(el);
         AssertClose(45, el.GetDouble("forkAngle"), 1e-6);
         AssertClose(35.355339059, el.GetDouble("screwR"), 1e-6);
@@ -516,7 +533,7 @@ public class AssemblyTests
         AssertClose(41.72, el2.GetDouble("screwR"), 1e-6);
 
         // 平移元件后，已固定→ 重新对齐到新位置的孔
-        el.Pos = new Vector3(25, 0, 100);
+        el.Pos = HoleAxis + new Vector3(25, 0, 100);  // 平移一个孔距
         ForkClamp.Realign(el);
         AssertClose(45, el.GetDouble("forkAngle"), 1e-6);
         AssertClose(35.355339059, el.GetDouble("screwR"), 1e-6);   // 同角度同半径（孔平移一格）

@@ -562,6 +562,9 @@ public sealed partial class MainPage : Page
         if (!_ready) return;
         try
         {
+            // 已拧紧的螺丝先对齐到最近孔位（装配 / 读档 / 换型号之后都要重新对孔）。
+            RealignFixedClamps();
+
             // 装配解析先行：零件树 → 世界位姿，并挑出「已装到接杆上」的光学件。
             _resolved = AssemblyResolver.Resolve(_scene);
             var traced = _resolved.TraceScene;

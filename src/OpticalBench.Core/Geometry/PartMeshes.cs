@@ -167,10 +167,11 @@ public static class PartMeshes
                 var anim = ClampRig.TryGetAnim(part);
                 double angle = anim?.AngleDeg ?? st.AngleDeg;
                 double screwR = anim?.ScrewR ?? st.ScrewR;
-                double lift = anim?.Lift ?? 0;
+                // 没拧进去的螺丝不消失：悬在槽口正上方（松不脱螺丝不会从压块上拿掉）。
+                double lift = anim?.Lift ?? (st.Fixed ? 0d : ClampRig.HoverLift);
                 double spin = anim?.Spin ?? 0;
                 double opacity = anim?.Opacity ?? 1;
-                bool visible = (anim?.Visible ?? st.Fixed) && opacity > 0.01;
+                bool visible = (anim?.Visible ?? true) && opacity > 0.01;
                 if (!visible) break;
 
                 var center = clampState is null ? axis : new Vector3(clampState.Axis.X, clampState.Axis.Y, 0f);

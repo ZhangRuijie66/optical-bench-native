@@ -15,6 +15,12 @@ namespace OpticalBench.Core.Assembly;
 /// </summary>
 public static class ClampRig
 {
+    /// <summary>
+    /// 螺丝拧出后悬浮在压块上方的高度（mm）。拧出的螺丝不会消失，而是悬在槽口正上方，
+    /// 再点一次就落回去拧入（松不脱螺丝本来就不会从压块上拿掉）。
+    /// </summary>
+    public const double HoverLift = 46;
+
     /// <summary>读压块 / 螺丝当前状态（螺丝未装时 <paramref name="screw"/> 传 null）。</summary>
     public static ForkState ReadState(Part clamp, Part? screw)
     {
@@ -49,7 +55,7 @@ public static class ClampRig
         if (GetAnim(screw) is not null) return;
 
         var state = ReadState(clamp, screw);
-        var hole = ForkClamp.NearestHole(axisCenter, state.AngleDeg, state.ScrewR);
+        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR);
         if (hole is null) return;
         var (rMin, rMax) = ForkClamp.SlotRange;
         double r = Math.Max(rMin, Math.Min(rMax, hole.ScrewR));
@@ -94,7 +100,7 @@ public static class ClampRig
         if (GetAnim(screw) is not null) return;
 
         var state = ReadState(clamp, screw);
-        var hole = ForkClamp.NearestHole(axisCenter, state.AngleDeg, state.ScrewR);
+        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR);
         if (hole is null) return;
 
         var (rMin, rMax) = ForkClamp.SlotRange;
@@ -114,10 +120,10 @@ public static class ClampRig
             ScrewWasThere = state.Fixed,
             CurAngle = state.AngleDeg,
             CurR = state.ScrewR,
-            CurLift = 0,
+            CurLift = state.Fixed ? 0 : HoverLift,
             CurSpin = 0,
             CurOpacity = 1,
-            CurVisible = state.Fixed,
+            CurVisible = true,
         });
     }
 
@@ -140,9 +146,9 @@ public static class ClampRig
             var state = ReadState(clamp, screw);
             a.CurAngle = state.AngleDeg;
             a.CurR = state.ScrewR;
-            a.CurLift = 46 * e;
-            a.CurSpin = -4 * 360 * e;
-            a.CurOpacity = p < 0.68 ? 1 : Math.Max(0, 1 - (p - 0.68) / 0.32);
+            a.CurLift = HoverLift * e;      // 边转边升到悬浮高度
+            a.CurSpin = -4 * 360 * e;        // 反转 4 圈拧出
+            a.CurOpacity = 1;                // 不淡出：螺丝留在压块上方
             a.CurVisible = true;
             if (p >= 1)
             {
@@ -168,9 +174,9 @@ public static class ClampRig
             }
             else
             {
-                a.CurVisible = p >= 0.42;
+                a.CurVisible = true;
                 a.CurOpacity = 1;
-                a.CurLift = 46 * (1 - eB);
+                a.CurLift = HoverLift * (1 - eB);   // 从悬浮高度旋转下降
                 a.CurSpin = 1080 * eB;
             }
             if (p >= 1)
