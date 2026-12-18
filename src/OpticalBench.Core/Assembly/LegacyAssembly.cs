@@ -1,0 +1,185 @@
+using System.Numerics;
+using OpticalBench.Core.Catalog;
+using OpticalBench.Core.Model;
+
+namespace OpticalBench.Core.Assembly;
+
+/// <summary>
+/// 旧模型 → 零件装配体的转换。
+/// <para>
+/// 旧模型里「一个元件自带一整套结构件参数」（mount / post / holder / stage / tube / postSlide +
+/// 压块三件套），这里按这些参数为每个元件生成一条完整的零件链：
+/// 底座 → 接杆支架 → 接杆 → 镜架（→ 光学件），桌面默认组合再补上压块与螺丝。
+/// 生成的零件位置与旧模型的几何完全一致（轴线取 <see cref="ForkClamp.AxisCenter"/>，
+/// 插入深度取 <see cref="HeightAssembly.ComputeStack"/>），所以转换前后画面与追迹结果不变。
+/// </para>
+/// <para>
+/// <c>mount == "none"</c> 的元件不生成任何零件——它们会变成「单独摆在桌面上、还没装上镜架」的光学件，
+/// 按新规则不参与追迹。
+/// </para>
+/// </summary>
+public static class LegacyAssembly
+{
+    /// <summary>把旧模型场景转换成零件装配体。场景里已经有零件时什么都不做并返回 false。</summary>
+    public static bool Convert(Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        if (scene.Parts.Count > 0) return false;
+
+        foreach (var el in scene.Elements)
+        {
+            var stack = HeightAssembly.ComputeStack(el);
+            if (stack is null) continue;   // mount == "none"：没有结构件
+
+            var axis = ForkClamp.AxisCenter(el, 1);
+            var origin = new Vector3(axis.X, axis.Y, 0f);
+            var stage = el.GetString("stage", "none");
+
+            Part? root = null;
+            if (stage == "xy2" || stage == "er1")
+            {
+                root = NewPart(scene, stage == "xy2" ? "DT12XY" : "RP005", origin);
+            }
+            else
+            {
+                root = NewPart(scene, "BE1", origin);
+            }
+
+            var holder = NewPart(scene, StripSlashM(stack.HolderKey), origin);
+            if (root is not null) holder.ParentId = root.Id;
+
+            var post = NewPart(scene, stack.PostKey, origin);
+            post.ParentId = holder.Id;
+            post.Params.Set("slide", stack.Slide);
+
+            var mount = NewPart(scene, MountKeyFor(el), origin);
+            mount.ParentId = post.Id;
+            mount.Params.Set("yaw", el.Yaw);
+
+            el.MountPartId = mount.Id;
+
+            if (stage != "xy2" && stage != "er1")
+            {
+                var clamp = NewPart(scene, "CF125C", origin);
+                clamp.ParentId = root is null ? holder.Id : root.Id;
+                clamp.Params.Set("angle", el.GetDouble("forkAngle", ForkClamp.DefaultForkAngle));
+
+                var screw = NewPart(scene, "CF125C-SCREW", origin);
+                screw.ParentId = clamp.Id;
+                screw.Params.Set("screwR", el.GetDouble("screwR", ForkClamp.DefaultScrewR));
+                screw.Params.Set("fixed", el.GetBool("forkFixed", true));
+            }
+        }
+        return true;
+    }
+
+    /// <summary>按旧参数（安装方式 + 元件类型 + 口径）挑出等价的镜架型号。</summary>
+    public static string MountKeyFor(OpticalElement el)
+    {
+        ArgumentNullException.ThrowIfNull(el);
+        var mount = PartCatalog.MountOf(el);
+        double d = PartCatalog.OpticDiameter(el);
+
+        switch (mount)
+        {
+            case "sm1":
+                return PartCatalog.TubeFor(el)?.Key ?? (d > 27 ? "LMR2" : "LMR1");
+
+            case "cage30":
+            {
+                bool isCube = (el.Type == ElementType.BeamSplitter || el.Type == ElementType.Dichroic)
+                              && string.Equals(el.GetString("shape", "plate"), "cube", StringComparison.Ordinal);
+                if (isCube || el.Type == ElementType.Prism) return "C4W";
+                if (el.Type == ElementType.Mirror) return "KCB1";
+                return PartCatalog.CageFor(el).Key;
+            }
+
+            case "kb1":
+                return d > 27 ? "KM200" : "KM100";
+
+            default:
+                if (el.Type == ElementType.Prism) return "PLATFORM";
+                if (el.Type is ElementType.Screen or ElementType.Fluorophore
+                    or ElementType.Dump or ElementType.Grating) return "PLATE";
+                if (Scene.IsSource(el.Type)) return "HOUSING";
+                return d > 27 ? "LMR2" : "LMR1";
+        }
+    }
+
+    /// <summary>
+    /// 把零件装配体回写成旧模型的元件参数（存档兼容用）：网站版读档时仍然能画出整套结构件。
+    /// 没有零件的场景不动。
+    /// </summary>
+    public static void WriteBackLegacyParams(Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        if (scene.Parts.Count == 0) return;
+
+        foreach (var el in scene.Elements)
+        {
+            var mount = el.MountPartId is null ? null : scene.FindPart(el.MountPartId);
+            if (mount is null) continue;
+
+            el.Params.Set("mount", LegacyMountString(mount.ModelKey));
+            if (MountSpecs.TryGet(mount.ModelKey, out var spec) && spec.Style == "tube")
+                el.Params.Set("tube", mount.ModelKey);
+
+            var post = mount.ParentId is null ? null : scene.FindPart(mount.ParentId);
+            if (post is not null)
+            {
+                el.Params.Set("post", post.ModelKey + "/M");
+                el.Params.Set("postSlide", post.GetDouble("slide", 0d));
+            }
+
+            var holder = post?.ParentId is null ? null : scene.FindPart(post.ParentId);
+            if (holder is not null) el.Params.Set("holder", holder.ModelKey + "/M");
+
+            var root = holder?.ParentId is null ? null : scene.FindPart(holder.ParentId);
+            string stage = root?.ModelKey switch
+            {
+                "DT12XY" => "xy2",
+                "RP005" => "er1",
+                _ => "none",
+            };
+            el.Params.Set("stage", stage);
+
+            // 压块三件套：挂在装配体根（底座或套筒）上的压块 + 它的螺丝
+            string clampParent = root?.Id ?? holder?.Id ?? string.Empty;
+            var clamp = scene.Parts.FirstOrDefault(p =>
+                p.Kind == PartKind.Clamp &&
+                string.Equals(p.ParentId, clampParent, StringComparison.Ordinal));
+            if (clamp is not null)
+            {
+                el.Params.Set("forkAngle", clamp.GetDouble("angle", ForkClamp.DefaultForkAngle));
+                var screw = scene.Parts.FirstOrDefault(p =>
+                    p.Kind == PartKind.Screw &&
+                    string.Equals(p.ParentId, clamp.Id, StringComparison.Ordinal));
+                if (screw is not null)
+                {
+                    el.Params.Set("screwR", screw.GetDouble("screwR", ForkClamp.DefaultScrewR));
+                    el.Params.Set("forkFixed", screw.GetBool("fixed", false));
+                }
+            }
+        }
+    }
+
+    /// <summary>镜架型号 → 旧模型的安装方式字符串。</summary>
+    public static string LegacyMountString(string mountModelKey) => mountModelKey switch
+    {
+        "KM100" or "KM200" => "kb1",
+        "CP33" or "LCP34" or "C4W" or "KCB1" => "cage30",
+        "HOUSING" => "housing",
+        _ => MountSpecs.TryGet(mountModelKey, out var spec) && spec.Style == "tube" ? "sm1" : "post",
+    };
+
+    private static Part NewPart(Scene scene, string modelKey, Vector3 origin)
+    {
+        var part = PartLibrary.Create(modelKey, scene);
+        part.Pos = origin;
+        scene.AddPart(part);
+        return part;
+    }
+
+    private static string StripSlashM(string key) =>
+        key.EndsWith("/M", StringComparison.Ordinal) ? key[..^2] : key;
+}

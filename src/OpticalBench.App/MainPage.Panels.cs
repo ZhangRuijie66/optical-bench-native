@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using OpticalBench.App.Controls;
+using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Tracing;
@@ -17,7 +18,7 @@ using Windows.UI.Text;
 
 namespace OpticalBench.App;
 
-/// <summary>界面面板部分：场景元件列表、数据驱动属性、理想成像、光屏取景、浮动控制条。</summary>
+/// <summary>界面面板部分：光学件列表、零件列表、数据驱动属性、理想成像、光屏取景、浮动控制条。</summary>
 public sealed partial class MainPage
 {
     private static ResourceDictionary? _tokens;
@@ -52,87 +53,127 @@ public sealed partial class MainPage
         _ => "ObNeutralForeground2",
     });
 
-    // ── 场景元件列表 ────────────────────────────────────────────────────────
-
-    private void RebuildElementList()
+    private Brush KindBrush(PartKind kind) => TBrush(kind switch
     {
-        ElementListHost.Children.Clear();
-        ElementCount.Text = _scene.Elements.Count.ToString(CultureInfo.InvariantCulture);
+        PartKind.Mount => "ObGlassTint",
+        PartKind.Post => "ObMountSteel",
+        PartKind.Holder or PartKind.Base => "ObMountAnodized",
+        _ => "ObMountBrass",
+    });
+
+    // ── 列表行（光学件 / 零件共用） ─────────────────────────────────────────
+
+    private Border EntityRow(string name, Brush dot, bool selected, bool visible,
+        Action onSelect, Action onToggleVisible, Action onDelete, string deleteTip)
+    {
         double thin = (double)App.Current.Resources["ObStrokeThin"];
         double xs = (double)App.Current.Resources["ObSpacingXS"];
         double s = (double)App.Current.Resources["ObSpacingS"];
         double fs200 = (double)App.Current.Resources["ObFontSizeBase200"];
         double fs300 = (double)App.Current.Resources["ObFontSizeBase300"];
 
+        var row = new Border
+        {
+            Height = (double)App.Current.Resources["ObHeightRow"],
+            CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
+            Padding = new Thickness(s, 0, xs, 0),
+            Background = selected ? TBrush("ObBrandBackground2") : new SolidColorBrush(Colors.Transparent),
+            BorderBrush = selected ? TBrush("ObBrandStroke1") : new SolidColorBrush(Colors.Transparent),
+            BorderThickness = selected ? new Thickness(thin) : new Thickness(0),
+        };
+
+        var g = new Grid { ColumnSpacing = xs };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(s) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        g.Children.Add(new Ellipse
+        {
+            Width = s,
+            Height = s,
+            Fill = dot,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var nameBlock = new TextBlock
+        {
+            Text = name,
+            FontSize = fs300,
+            FontWeight = selected ? new FontWeight(600) : new FontWeight(400),
+            Foreground = visible ? TBrush("ObNeutralForeground1") : TBrush("ObNeutralForegroundDisabled"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(nameBlock, 1);
+        g.Children.Add(nameBlock);
+
+        var vis = new Button
+        {
+            Content = visible ? "隐" : "显",
+            FontSize = fs200,
+            Padding = new Thickness(xs, 0, xs, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+        };
+        AutomationProperties.SetName(vis, "显示/隐藏");
+        vis.Click += (_, _) => onToggleVisible();
+        Grid.SetColumn(vis, 2);
+        g.Children.Add(vis);
+
+        var del = new Button
+        {
+            Content = "删",
+            FontSize = fs200,
+            Padding = new Thickness(xs, 0, xs, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Foreground = TBrush("ObBrandForeground1"),
+        };
+        AutomationProperties.SetName(del, deleteTip);
+        del.Click += (_, _) => onDelete();
+        Grid.SetColumn(del, 3);
+        g.Children.Add(del);
+
+        row.Child = g;
+        row.Tapped += (_, e) => { onSelect(); e.Handled = true; };
+        return row;
+    }
+
+    // ── 光学件列表 ──────────────────────────────────────────────────────────
+
+    private void RebuildElementList()
+    {
+        ElementListHost.Children.Clear();
+        ElementCount.Text = _scene.Elements.Count.ToString(CultureInfo.InvariantCulture);
+
         foreach (var el in _scene.Elements)
         {
-            bool selected = el.Id == _selectedId;
-            var row = new Border
-            {
-                Height = (double)App.Current.Resources["ObHeightRow"],
-                CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
-                Padding = new Thickness(s, 0, xs, 0),
-                Background = selected ? TBrush("ObBrandBackground2") : new SolidColorBrush(Colors.Transparent),
-                BorderBrush = selected ? TBrush("ObBrandStroke1") : new SolidColorBrush(Colors.Transparent),
-                BorderThickness = selected ? new Thickness(thin) : new Thickness(0),
-            };
+            ElementListHost.Children.Add(EntityRow(
+                el.Name, DotBrush(el), el.Id == _selectedId, el.Visible,
+                () => Select(el.Id),
+                () => ToggleVisibility(el.Id),
+                () => DeleteEntity(el.Id),
+                "删除（Delete）"));
+        }
+    }
 
-            var g = new Grid { ColumnSpacing = xs };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(s) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+    // ── 零件列表 ────────────────────────────────────────────────────────────
 
-            g.Children.Add(new Ellipse
-            {
-                Width = s,
-                Height = s,
-                Fill = DotBrush(el),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
+    private void RebuildPartList()
+    {
+        PartListHost.Children.Clear();
+        PartCount.Text = _scene.Parts.Count.ToString(CultureInfo.InvariantCulture);
 
-            var name = new TextBlock
-            {
-                Text = el.Name,
-                FontSize = fs300,
-                FontWeight = selected ? new FontWeight(600) : new FontWeight(400),
-                Foreground = el.Visible ? TBrush("ObNeutralForeground1") : TBrush("ObNeutralForegroundDisabled"),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            Grid.SetColumn(name, 1);
-            g.Children.Add(name);
-
-            var vis = new Button
-            {
-                Content = el.Visible ? "隐" : "显",
-                FontSize = fs200,
-                Padding = new Thickness(xs, 0, xs, 0),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-            };
-            AutomationProperties.SetName(vis, "显示/隐藏");
-            vis.Click += (_, _) => ToggleVisibility(el.Id);
-            Grid.SetColumn(vis, 2);
-            g.Children.Add(vis);
-
-            var del = new Button
-            {
-                Content = "删",
-                FontSize = fs200,
-                Padding = new Thickness(xs, 0, xs, 0),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                Foreground = TBrush("ObBrandForeground1"),
-            };
-            AutomationProperties.SetName(del, "删除（Delete）");
-            del.Click += (_, _) => DeleteElement(el.Id);
-            Grid.SetColumn(del, 3);
-            g.Children.Add(del);
-
-            row.Child = g;
-            row.Tapped += (_, e) => { Select(el.Id); e.Handled = true; };
-            ElementListHost.Children.Add(row);
+        foreach (var part in _scene.Parts)
+        {
+            string state = part.ParentId is null ? "" : " · 已装";
+            PartListHost.Children.Add(EntityRow(
+                part.Name + state, KindBrush(part.Kind), part.Id == _selectedId, part.Visible,
+                () => Select(part.Id),
+                () => ToggleVisibility(part.Id),
+                () => DeleteEntity(part.Id),
+                "删除零件（挂在它上面的零件会留在原地）"));
         }
     }
 
@@ -166,19 +207,45 @@ public sealed partial class MainPage
         return row;
     }
 
+    private void NoteLine(string text) => PropsHost.Children.Add(new TextBlock
+    {
+        Text = text,
+        FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+        Foreground = TBrush("ObNeutralForeground3"),
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 0, 0, (double)App.Current.Resources["ObSpacingXS"]),
+    });
+
+    private void ActionButton(string text, Action onClick)
+    {
+        var b = new Button
+        {
+            Content = text,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+            Margin = new Thickness(0, 0, (double)App.Current.Resources["ObSpacingXS"], 0),
+        };
+        AutomationProperties.SetName(b, text);
+        b.Click += (_, _) => onClick();
+        PropsHost.Children.Add(b);
+    }
+
     private void RebuildProps()
     {
         PropsHost.Children.Clear();
         _colorBox = null;
-        var el = _scene.FindById(_selectedId ?? string.Empty);
-        if (el is null)
+
+        var part = _selectedId is null ? null : _scene.FindPart(_selectedId);
+        var el = _selectedId is null ? null : _scene.FindById(_selectedId);
+
+        if (part is null && el is null)
         {
             SelNameText.Text = string.Empty;
             foreach (var tip in new[]
             {
-                "点元件上方的浮动条、左侧列表或画布中的元件即可选中",
-                "选中后用浮动条或方向键微调六个自由度（1 mm / 1°，Shift 精调 0.1）",
-                "Esc 取消选中 · Delete 删除 · 拖拽时按住 Shift 锁轴",
+                "左栏零件库按类别分开：单击放到桌面，也可以拖到桌面指定位置",
+                "装配：把零件拖到另一个兼容的零件上就装上去（接杆→套筒、镜架→接杆、光学件→镜架、压块→套筒、螺丝→压块）",
+                "光学件装到接杆上之后才参与光路追迹",
+                "点螺丝拧入 / 拧出；Esc 取消选中 · Delete 删除",
             })
                 PropsHost.Children.Add(new TextBlock
                 {
@@ -191,9 +258,194 @@ public sealed partial class MainPage
             return;
         }
 
-        SelNameText.Text = el.Name;
+        if (part is not null) BuildPartProps(part);
+        else if (el is not null) BuildOpticProps(el);
+    }
 
-        // 名称
+    private void BuildPartProps(Part part)
+    {
+        SelNameText.Text = part.Name;
+        var state = _resolved?.Part(part.Id);
+
+        PropsHost.Children.Add(GroupHeader("名称"));
+        var nameBox = new TextBox { Text = part.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        nameBox.TextChanged += (_, _) =>
+        {
+            part.Name = nameBox.Text;
+            RebuildPartList();
+        };
+        var nameRow = FieldRow("");
+        nameRow.Children.Add(nameBox);
+        PropsHost.Children.Add(nameRow);
+
+        // 型号：同种零件之间可以换型号（换完由解析器重新对位）
+        PropsHost.Children.Add(GroupHeader("型号"));
+        var options = PartLibrary.All.Where(e => e.Kind == part.Kind).ToArray();
+        var combo = new ComboBox
+        {
+            ItemsSource = options.Select(o => o.Label).ToArray(),
+            SelectedIndex = Array.FindIndex(options, o => string.Equals(o.Key, part.ModelKey, StringComparison.Ordinal)),
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedIndex < 0 || combo.SelectedIndex >= options.Length) return;
+            string next = options[combo.SelectedIndex].Key;
+            if (string.Equals(next, part.ModelKey, StringComparison.Ordinal)) return;
+            if (!TryChangePartModel(part, next))
+            {
+                combo.SelectedIndex = Array.FindIndex(options,
+                    o => string.Equals(o.Key, part.ModelKey, StringComparison.Ordinal));
+            }
+        };
+        var modelRow = FieldRow("");
+        modelRow.Children.Add(combo);
+        PropsHost.Children.Add(modelRow);
+
+        AddAttachSection(part);
+
+        // 位置：只有根零件的桌面坐标有意义
+        if (part.ParentId is null)
+        {
+            PropsHost.Children.Add(GroupHeader("桌面位置"));
+            AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -575, 575, v =>
+            {
+                part.Pos = new Vector3((float)v, part.Pos.Y, 0f);
+                RealignFixedClamps();
+                Refresh(false);
+            });
+            AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -375, 375, v =>
+            {
+                part.Pos = new Vector3(part.Pos.X, (float)v, 0f);
+                RealignFixedClamps();
+                Refresh(false);
+            });
+        }
+
+        // 接杆：插入深度（装在套筒里时可调）
+        if (part.Kind == PartKind.Post && state is not null && part.ParentId is not null)
+        {
+            PropsHost.Children.Add(GroupHeader("高度"));
+            AddNumber(PropsHost, "插入深度", state.Slide, "mm", 1, state.SlideMin, state.SlideMax, v =>
+            {
+                part.Params.Set("slide", v);
+                Refresh(false);
+            });
+            NoteLine($"可调 {state.SlideMin:0.0}–{state.SlideMax:0.0} mm（接杆在支架内滑动）");
+        }
+
+        if (part.Kind == PartKind.Mount && state is not null && state.OpticId is null)
+        {
+            PropsHost.Children.Add(GroupHeader("朝向"));
+            AddNumber(PropsHost, "方位角", part.GetDouble("yaw", 0d), "°", 1, null, null, v =>
+            {
+                part.Params.Set("yaw", v);
+                Refresh(false);
+            });
+        }
+
+        if (part.Kind == PartKind.Clamp)
+        {
+            PropsHost.Children.Add(GroupHeader("压块"));
+            AddNumber(PropsHost, "转角", part.GetDouble("angle", ForkClamp.DefaultForkAngle), "°", 1, null, null, v =>
+            {
+                part.Params.Set("angle", v);
+                Refresh(false);
+            });
+        }
+
+        if (part.Kind == PartKind.Screw)
+        {
+            PropsHost.Children.Add(GroupHeader("螺丝"));
+            bool fixedNow = part.GetBool("fixed", false);
+            NoteLine(fixedNow ? "已拧入" : "还没拧进去");
+            var clamp = part.ParentId is null ? null : _scene.FindPart(part.ParentId);
+            if (clamp is not null && clamp.Kind == PartKind.Clamp)
+                ActionButton(fixedNow ? "拧出" : "拧上", () => ToggleScrew(part));
+            else
+                NoteLine("先把螺丝拖到压块上，再点它拧入");
+        }
+
+        // 装配关系
+        PropsHost.Children.Add(GroupHeader("装配"));
+        if (part.ParentId is not null && _scene.FindPart(part.ParentId) is { } parent)
+            NoteLine($"装在：{parent.Name}");
+        else
+            NoteLine("单独摆在桌面上");
+
+        if (part.Kind == PartKind.Mount)
+        {
+            var optic = _scene.OpticIn(part.Id);
+            NoteLine(optic is null ? "镜架里还没有光学件" : $"装着：{optic.Name}");
+        }
+
+        if (part.ParentId is not null) ActionButton("拆下", DetachSelected);
+        ActionButton("删除", () => DeleteEntity(part.Id));
+    }
+
+    /// <summary>
+    /// 装配到指定目标（与拖放等价）：列出当前能装的零件 / 镜架，选一个装上去。
+    /// 拖放仍是主要方式，这里给键盘与精确选择留一条路。
+    /// </summary>
+    private void AddAttachSection(Part part)
+    {
+        var targets = _scene.Parts
+            .Where(p => AssemblyRules.CanAttach(_scene, part, p, out _))
+            .ToArray();
+        if (targets.Length == 0) return;
+
+        PropsHost.Children.Add(GroupHeader("装到"));
+        var row = FieldRow("目标");
+        var combo = new ComboBox
+        {
+            ItemsSource = targets.Select(t => t.Name).ToArray(),
+            SelectedIndex = 0,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
+        row.Children.Add(combo);
+        PropsHost.Children.Add(row);
+
+        ActionButton("装上", () =>
+        {
+            if (combo.SelectedIndex < 0 || combo.SelectedIndex >= targets.Length) return;
+            var target = targets[combo.SelectedIndex];
+            if (!AssemblyRules.CanAttach(_scene, part, target, out var reason))
+            {
+                _statusExtra = reason ?? "装配失败";
+                UpdateStatus();
+                return;
+            }
+            AssemblyRules.Attach(part, target);
+            _statusExtra = $"已把 {part.Name} 装到 {target.Name} 上";
+            Refresh(true);
+        });
+    }
+
+    /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗。</summary>
+    private bool TryChangePartModel(Part part, string nextKey)
+    {
+        string before = part.ModelKey;
+        part.ModelKey = nextKey;
+
+        if (part.Kind == PartKind.Mount && _scene.OpticIn(part.Id) is { } optic &&
+            MountSpecs.TryGet(nextKey, out var spec) && !MountSpecs.Accepts(spec, optic))
+        {
+            part.ModelKey = before;
+            _statusExtra = MountSpecs.RejectReason(spec, optic) ?? "这个镜架装不下当前光学件";
+            UpdateStatus();
+            return false;
+        }
+
+        _statusExtra = $"已换成 {PartLibrary.Get(nextKey).Label}";
+        Refresh(true);
+        return true;
+    }
+
+    private void BuildOpticProps(OpticalElement el)
+    {
+        SelNameText.Text = el.Name;
+        var state = _resolved?.Optic(el.Id);
+
         PropsHost.Children.Add(GroupHeader("名称"));
         var nameBox = new TextBox { Text = el.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
         nameBox.TextChanged += (_, _) =>
@@ -206,57 +458,50 @@ public sealed partial class MainPage
         nameRow.Children.Add(nameBox);
         PropsHost.Children.Add(nameRow);
 
-        // 位姿 6 项
+        // 装配状态
+        PropsHost.Children.Add(GroupHeader("装配"));
+        if (el.MountPartId is not null && _scene.FindPart(el.MountPartId) is { } mount)
+        {
+            NoteLine($"装在：{mount.Name}");
+            NoteLine(state?.Traced == true ? "已装到接杆上，参与追迹" : "镜架还没装到接杆上，暂时不追迹");
+            ActionButton("从镜架取出", DetachSelected);
+        }
+        else
+        {
+            NoteLine("还没装进镜架：把它拖到镜架上即可装配（装到接杆上之后才参与追迹）");
+            AddMountSection(el);
+        }
+
+        // 位姿
         PropsHost.Children.Add(GroupHeader("位姿"));
-        AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -600, 600, v => el.Pos = new Vector3((float)v, el.Pos.Y, el.Pos.Z));
-        AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -400, 400, v => el.Pos = new Vector3(el.Pos.X, (float)v, el.Pos.Z));
-        AddHeightRow(el);
+        if (el.MountPartId is null)
+        {
+            AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -575, 575, v =>
+            {
+                el.Pos = new Vector3((float)v, el.Pos.Y, el.Pos.Z);
+                Refresh(false);
+            });
+            AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -375, 375, v =>
+            {
+                el.Pos = new Vector3(el.Pos.X, (float)v, el.Pos.Z);
+                Refresh(false);
+            });
+        }
+        AddOpticHeightRow(el);
         AddNumber(PropsHost, "方位角", el.Yaw, "°", 1, null, null, v => el.Yaw = v);
         AddNumber(PropsHost, "俯仰角", el.Pitch, "°", 1, null, null, v => el.Pitch = v);
         AddNumber(PropsHost, "滚转", el.Roll, "°", 1, null, null, v => el.Roll = v);
 
-        // schema 参数与结构件（Group == "引擎" 的字段不进属性面板，见勘误裁决 §3-2）
+        // 光学参数（结构件现在由零件决定，不再出现在这里）
         var schema = ElementSchemas.Get(el.Type);
-        foreach (var group in schema.Params.Where(p => p.Group != "引擎").GroupBy(p => p.Group))
+        foreach (var group in schema.Params
+                     .Where(p => p.Group != "引擎" && p.Group != "结构件")
+                     .GroupBy(p => p.Group))
         {
-            PropsHost.Children.Add(GroupHeader(group.Key == "结构件" ? "结构件 (Thorlabs 风格)" : group.Key));
-            foreach (var spec in group)
-                AddSpec(PropsHost, el, spec);
+            PropsHost.Children.Add(GroupHeader(group.Key));
+            foreach (var spec in group) AddSpec(PropsHost, el, spec);
         }
 
-        // BOM 型号
-        var bom = PartCatalog.BomItems(el);
-        if (bom.Count > 0)
-        {
-            PropsHost.Children.Add(GroupHeader("BOM 型号"));
-            var wrap = new WrapPanel();
-            foreach (var item in bom)
-            {
-                var chip = new Border
-                {
-                    Background = TBrush("ObNeutralBackground3"),
-                    BorderBrush = TBrush("ObNeutralStroke1"),
-                    BorderThickness = new Thickness((double)App.Current.Resources["ObStrokeThin"]),
-                    CornerRadius = (CornerRadius)App.Current.Resources["ObCornerSmall"],
-                    Padding = new Thickness((double)App.Current.Resources["ObSpacingXS"],
-                        (double)App.Current.Resources["ObSpacingXXS"],
-                        (double)App.Current.Resources["ObSpacingXS"],
-                        (double)App.Current.Resources["ObSpacingXXS"]),
-                    Margin = new Thickness((double)App.Current.Resources["ObSpacingXS"]),
-                };
-                chip.Child = new TextBlock
-                {
-                    Text = item,
-                    FontFamily = (FontFamily)App.Current.Resources["ObMonoFont"],
-                    FontSize = (double)App.Current.Resources["ObFontSizeBase100"],
-                    Foreground = TBrush("ObNeutralForeground3"),
-                };
-                wrap.Children.Add(chip);
-            }
-            PropsHost.Children.Add(wrap);
-        }
-
-        // 非光源：理想像标记
         if (!Scene.IsSource(el.Type))
         {
             var chk = new CheckBox
@@ -268,6 +513,56 @@ public sealed partial class MainPage
             chk.Click += (_, _) => el.Params.Set("showImage", chk.IsChecked == true);
             PropsHost.Children.Add(chk);
         }
+    }
+
+    /// <summary>已装到接杆上的光学件：高度 = 接杆在支架里的插入深度。</summary>
+    private void AddOpticHeightRow(OpticalElement el)
+    {
+        if (_resolved is null) return;
+        var range = AssemblyResolver.OpticHeightRange(_scene, _resolved, el.Id);
+        if (range is null) return;
+
+        AddNumber(PropsHost, "高度", el.Pos.Z, "mm", 1, range.Value.Min, range.Value.Max, v =>
+        {
+            AssemblyResolver.SetOpticHeight(_scene, _resolved!, el.Id, v);
+            Refresh(false);
+        });
+        NoteLine($"可调 {range.Value.Min:0.0}–{range.Value.Max:0.0} mm（接杆在支架内滑动）");
+    }
+
+    /// <summary>把光学件装进指定镜架（与拖放等价）。</summary>
+    private void AddMountSection(OpticalElement el)
+    {
+        var mounts = _scene.Parts
+            .Where(p => AssemblyRules.CanMountOptic(_scene, p, el, out _))
+            .ToArray();
+        if (mounts.Length == 0) return;
+
+        PropsHost.Children.Add(GroupHeader("装进镜架"));
+        var row = FieldRow("镜架");
+        var combo = new ComboBox
+        {
+            ItemsSource = mounts.Select(m => m.Name).ToArray(),
+            SelectedIndex = 0,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
+        row.Children.Add(combo);
+        PropsHost.Children.Add(row);
+
+        ActionButton("装进", () =>
+        {
+            if (combo.SelectedIndex < 0 || combo.SelectedIndex >= mounts.Length) return;
+            var mount = mounts[combo.SelectedIndex];
+            if (!AssemblyRules.CanMountOptic(_scene, mount, el, out var reason))
+            {
+                _statusExtra = reason ?? "装配失败";
+                UpdateStatus();
+                return;
+            }
+            AssemblyRules.MountOptic(el, mount);
+            _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
+            Refresh(true);
+        });
     }
 
     private void AddNumber(StackPanel host, string label, double value, string unit,
@@ -283,7 +578,11 @@ public sealed partial class MainPage
         };
         if (min.HasValue) box.Minimum = min.Value;
         if (max.HasValue) box.Maximum = max.Value;
-        box.ValueChanged += (_, e) => onChanged(e.NewValue);
+        box.ValueChanged += (_, e) =>
+        {
+            if (!double.IsFinite(e.NewValue)) return;
+            onChanged(e.NewValue);
+        };
         row.Children.Add(box);
         row.Children.Add(new TextBlock
         {
@@ -401,7 +700,8 @@ public sealed partial class MainPage
     private void RebuildImaging()
     {
         ImagingHost.Children.Clear();
-        var imgs = Imaging.ComputeImaging(_scene);
+        var traced = _resolved?.TraceScene ?? _scene;
+        var imgs = Imaging.ComputeImaging(traced);
         if (imgs.Count == 0)
         {
             ImagingHost.Children.Add(new TextBlock
@@ -438,7 +738,7 @@ public sealed partial class MainPage
         foreach (var img in imgs)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            string name = Regex.Replace(_scene.FindById(img.LensId)?.Name ?? string.Empty, @"^薄透镜 ?", "透");
+            string name = Regex.Replace(traced.FindById(img.LensId)?.Name ?? string.Empty, @"^薄透镜 ?", "透");
             string[] cells =
             [
                 name,
@@ -455,7 +755,6 @@ public sealed partial class MainPage
                     Foreground = !img.Real && c == 2 ? TBrush("ObMountBrass") : TBrush("ObNeutralForeground1"),
                     TextWrapping = TextWrapping.Wrap,
                 };
-                // WinUI 不允许把 FontFamily 设为 null（会抛 COMException）；名称列保留默认字体。
                 if (c > 0) tb.FontFamily = (FontFamily)App.Current.Resources["ObNumericFont"];
                 Grid.SetColumn(tb, c);
                 Grid.SetRow(tb, r);
@@ -471,8 +770,8 @@ public sealed partial class MainPage
     private void UpdateInset()
     {
         InsetCanvas.Children.Clear();
-        // 取当前选中的光屏；未选中则在所有可见光屏里取命中光斑最多的那个。
-        var screens = _scene.Elements.Where(e => e.Type == ElementType.Screen && e.Visible).ToList();
+        var traced = _resolved?.TraceScene ?? _scene;
+        var screens = traced.Elements.Where(e => e.Type == ElementType.Screen && e.Visible).ToList();
         var target = _selectedId is not null
             ? screens.FirstOrDefault(e => string.Equals(e.Id, _selectedId, StringComparison.Ordinal))
             : null;
@@ -487,8 +786,8 @@ public sealed partial class MainPage
             return;
         }
 
-        var spots = _trace is not null && _trace.ScreenHits.TryGetValue(target.Id, out var sh)
-            ? sh
+        var spots = _trace is not null && _trace.ScreenHits.TryGetValue(target.Id, out var sh2)
+            ? sh2
             : (IReadOnlyList<ScreenHit>)Array.Empty<ScreenHit>();
         InsetLabel.Text = $"{target.Name} · {spots.Count} 光斑（原始）";
 
@@ -500,14 +799,14 @@ public sealed partial class MainPage
             : (double)App.Current.Resources["ObInsetHeight"]
               - (double)App.Current.Resources["ObInsetTitleHeight"] - 4);
         float sw = (float)target.GetDouble("width", 80);
-        float sh2 = (float)target.GetDouble("height", 80);
-        float scale = Math.Min((cw - 28f) / Math.Max(sw, 1f), (ch - 28f) / Math.Max(sh2, 1f));
+        float sh3 = (float)target.GetDouble("height", 80);
+        float scale = Math.Min((cw - 28f) / Math.Max(sw, 1f), (ch - 28f) / Math.Max(sh3, 1f));
         float cx = cw / 2f, cy = ch / 2f;
 
         var frame = new Rectangle
         {
             Width = sw * scale,
-            Height = sh2 * scale,
+            Height = sh3 * scale,
             Stroke = TBrush("ObNeutralStroke1"),
             StrokeThickness = (double)App.Current.Resources["ObStrokeThin"],
         };
@@ -587,7 +886,7 @@ public sealed partial class MainPage
         }
     }
 
-    /// <summary>把每个元件的包围盒 8 角投影到屏幕，摆放浮动条；相机背面/画布外则隐藏。</summary>
+    /// <summary>把每个光学件的包围盒 8 角投影到屏幕，摆放浮动条；相机背面/画布外则隐藏。</summary>
     private void UpdateHudPositions()
     {
         if (!_ready || _hudFrozen || _renderScene is null) return;
@@ -643,7 +942,6 @@ public sealed partial class MainPage
             control.Visibility = Visibility.Visible;
 
             bool selected = kv.Key == _selectedId;
-            // 资源以 double 装箱；不能直接拆箱成 float（会抛 InvalidCastException）。
             float bw = selected ? (float)(double)App.Current.Resources["ObHudWidth"] : 60f;
             float bh = selected ? 230f : 32f;
             double left = Math.Clamp(cx - bw / 2f, 4f, Math.Max(4f, w - bw - 4f));
@@ -652,6 +950,5 @@ public sealed partial class MainPage
             Canvas.SetLeft(control, left);
             Canvas.SetTop(control, topPos);
         }
-        UpdateForkPopPosition();
     }
 }

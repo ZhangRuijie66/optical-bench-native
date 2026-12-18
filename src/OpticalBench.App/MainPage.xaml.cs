@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpticalBench.App.Controls;
 using OpticalBench.Core.Assembly;
+using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Geometry;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Patterns;
@@ -29,6 +30,10 @@ namespace OpticalBench.App;
 /// <summary>
 /// 主页面：顶栏 / 左栏 / 3D 视口 / 右栏 / 状态栏。
 /// 场景与追迹在 CPU 侧，渲染通过 RendererHost + SwapChainPanel。
+/// <para>
+/// 自由装配模型：光学件与结构件都是场景里独立的实体，零件之间靠「挂在谁身上」组装；
+/// 装配位姿由 <see cref="AssemblyResolver"/> 解析，只有装到接杆上的光学件才参与追迹。
+/// </para>
 /// </summary>
 public sealed partial class MainPage : Page
 {
@@ -38,7 +43,9 @@ public sealed partial class MainPage : Page
     private CameraState _camera = new();
     private RenderScene? _renderScene;
     private TraceResult? _trace;
+    private ResolvedScene? _resolved;
     private string? _selectedId;
+    private string? _attachCandidateId;
     private string? _currentPresetId;
     private double _traceMs;
     private string _statusExtra = "";
@@ -55,16 +62,22 @@ public sealed partial class MainPage : Page
     private bool _hudFrozen;
 
     // 指针交互
-    private enum DragMode { None, Element, Orbit, Pan }
+    private enum DragMode { None, Entity, Orbit, Pan }
     private DragMode _mode;
     private string? _dragId;
-    private Windows.Foundation.Point _pressPoint;
-    private Vector3 _startPos;
+    private bool _dragIsPart;
+    private Vector3 _dragStartPos;
     private Vector3? _planeStart;
     private string? _lockAxis;
     private bool _pressMoved;
     private bool _pressWasEmpty;
+    private Windows.Foundation.Point _pressPoint;
     private Windows.Foundation.Point _orbitLast;
+
+    // 从零件库拖到桌面
+    private string? _pendingLibraryKey;
+    private Windows.Foundation.Point _libraryPressPoint;
+    private bool _libraryDragging;
 
     private readonly Dictionary<string, FloatingElementControl> _huds = new(StringComparer.Ordinal);
 
@@ -89,6 +102,11 @@ public sealed partial class MainPage : Page
         };
 
         RootGrid.AddHandler(KeyDownEvent, new KeyEventHandler(Page_KeyDown), true);
+        // 库按钮拖出到桌面：指针事件冒泡到根网格统一处理（视口会标记已处理，故 handledEventsToo=true）。
+        RootGrid.AddHandler(PointerMovedEvent, new PointerEventHandler(Root_PointerMoved), true);
+        RootGrid.AddHandler(PointerReleasedEvent, new PointerEventHandler(Root_PointerReleased), true);
+        RootGrid.AddHandler(PointerCanceledEvent, new PointerEventHandler(Root_PointerCanceled), true);
+
         RootGrid.Loaded += (_, _) =>
         {
             _ready = true;
@@ -116,33 +134,171 @@ public sealed partial class MainPage : Page
         }
     }
 
+    /// <summary>零件库：按类别分组（光学元件 / 镜架 / 支撑结构 / 紧固件），每个条目单独摆放。</summary>
     private void BuildLibrary()
     {
-        var entries = ElementLibrary.All;
-        const int cols = 2;
-        int rows = (entries.Count + cols - 1) / cols;
-        for (int c = 0; c < cols; c++)
-            LibraryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        for (int r = 0; r < rows; r++)
-            LibraryGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength((double)App.Current.Resources["ObHeightControl"]) });
+        LibraryHost.Children.Clear();
+        double xs = (double)App.Current.Resources["ObSpacingXS"];
+        double xxs = (double)App.Current.Resources["ObSpacingXXS"];
+        double fs200 = (double)App.Current.Resources["ObFontSizeBase200"];
+        double fs300 = (double)App.Current.Resources["ObFontSizeBase300"];
 
-        for (int i = 0; i < entries.Count; i++)
+        foreach (var category in new[]
+                 {
+                     LibraryCategory.Optic, LibraryCategory.Mount,
+                     LibraryCategory.Support, LibraryCategory.Fastener,
+                 })
         {
-            var entry = entries[i];
-            var b = new Button
+            LibraryHost.Children.Add(new TextBlock
             {
-                Content = entry.Label,
-                Height = (double)App.Current.Resources["ObHeightControl"],
-                Margin = new Thickness((double)App.Current.Resources["ObSpacingXXS"]),
-                FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
-                Padding = new Thickness((double)App.Current.Resources["ObSpacingXS"]),
-            };
-            AutomationProperties.SetName(b, entry.Label);
-            b.Click += (_, _) => AddElement(entry.Key);
-            Grid.SetColumn(b, i % cols);
-            Grid.SetRow(b, i / cols);
-            LibraryGrid.Children.Add(b);
+                Text = PartLibrary.CategoryLabel(category),
+                FontSize = fs200,
+                FontWeight = new Windows.UI.Text.FontWeight(600),
+                Foreground = TBrush("ObNeutralForeground3"),
+                Margin = new Thickness(0, xs, 0, xxs),
+            });
+
+            var wrap = new WrapPanel();
+            foreach (var item in PartLibrary.Catalog.Where(i => i.Category == category))
+            {
+                var b = new Button
+                {
+                    Content = item.Label,
+                    Tag = item.Key,
+                    Height = (double)App.Current.Resources["ObHeightControl"],
+                    Margin = new Thickness(xxs),
+                    FontSize = fs200,
+                    Padding = new Thickness(xs, 0, xs, 0),
+                };
+                ToolTipService.SetToolTip(b, "单击放到桌面 · 拖到桌面指定位置");
+                AutomationProperties.SetName(b, item.Label);
+                b.Click += (_, _) =>
+                {
+                    if (_libraryDragging) return;   // 拖放已由 Root_PointerReleased 处理
+                    PlaceLibraryItem(item.Key, null);
+                };
+                b.PointerPressed += LibraryItem_PointerPressed;
+                wrap.Children.Add(b);
+            }
+            LibraryHost.Children.Add(wrap);
         }
+    }
+
+    private void LibraryItem_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string key) return;
+        if (!e.GetCurrentPoint(b).Properties.IsLeftButtonPressed) return;
+        _pendingLibraryKey = key;
+        _libraryPressPoint = e.GetCurrentPoint(RootGrid).Position;
+        _libraryDragging = false;
+    }
+
+    private void Root_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pendingLibraryKey is null) return;
+        var p = e.GetCurrentPoint(RootGrid).Position;
+        if (!_libraryDragging &&
+            Math.Abs(p.X - _libraryPressPoint.X) < 6 && Math.Abs(p.Y - _libraryPressPoint.Y) < 6) return;
+
+        _libraryDragging = true;
+        var item = PartLibrary.Catalog.FirstOrDefault(i => i.Key == _pendingLibraryKey);
+        DragGhostText.Text = item?.Label ?? _pendingLibraryKey;
+        DragGhost.Visibility = Visibility.Visible;
+        Canvas.SetLeft(DragGhost, p.X + 12);
+        Canvas.SetTop(DragGhost, p.Y + 12);
+    }
+
+    private void Root_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_pendingLibraryKey is null) return;
+        string key = _pendingLibraryKey;
+        bool dragging = _libraryDragging;
+        _pendingLibraryKey = null;
+        _libraryDragging = false;
+        DragGhost.Visibility = Visibility.Collapsed;
+        if (!dragging) return;   // 没拖动 → 交给按钮 Click
+
+        var p = e.GetCurrentPoint(Viewport).Position;
+        float w = (float)Viewport.ActualWidth, h = (float)Viewport.ActualHeight;
+        if (p.X < 0 || p.Y < 0 || p.X > w || p.Y > h) return;   // 拖到视口外 → 丢弃
+
+        var world = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y, w, h, 0f);
+        if (world is null) return;
+        PlaceLibraryItem(key, world.Value);
+    }
+
+    private void Root_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        _pendingLibraryKey = null;
+        _libraryDragging = false;
+        DragGhost.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>把库里的一个条目放到桌面上：单击给个空位，拖放落在指针位置。</summary>
+    private void PlaceLibraryItem(string key, Vector3? worldPos)
+    {
+        try
+        {
+            var item = PartLibrary.Catalog.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.Ordinal));
+            if (item is null) return;
+
+            Vector3 pos = worldPos ?? FreeSpot();
+            if (item.Optic is not null)
+            {
+                var el = ElementLibrary.Create(item.Optic.Key, _scene);
+                el.Pos = new Vector3(pos.X, pos.Y, 0f);   // 还没装上镜架：平躺在桌面上
+                _scene.Add(el);
+                _selectedId = el.Id;
+                _statusExtra = $"已把 {el.Name} 放到桌面（拖到镜架上装配）";
+            }
+            else
+            {
+                var part = PartLibrary.Create(item.Part!.Key, _scene);
+                part.Pos = new Vector3(pos.X, pos.Y, 0f);
+                _scene.AddPart(part);
+                _selectedId = part.Id;
+                _statusExtra = $"已把 {part.Name} 放到桌面";
+            }
+            Refresh(true);
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"放置失败：{ex.Message}";
+            UpdateStatus();
+        }
+    }
+
+    /// <summary>单击放置时的落点：以相机注视点为中心，找一个离现有实体 60 mm 以上的空位。</summary>
+    private Vector3 FreeSpot()
+    {
+        double x = Math.Round(_camera.Target.X / 25d) * 25d;
+        double y = Math.Round(_camera.Target.Y / 25d) * 25d;
+
+        bool Occupied(double px, double py)
+        {
+            foreach (var part in _scene.Parts)
+            {
+                if (part.ParentId is not null) continue;
+                if (Math.Abs(part.Pos.X - px) < 60 && Math.Abs(part.Pos.Y - py) < 60) return true;
+            }
+            foreach (var el in _scene.Elements)
+            {
+                if (el.MountPartId is not null) continue;
+                if (Math.Abs(el.Pos.X - px) < 60 && Math.Abs(el.Pos.Y - py) < 60) return true;
+            }
+            return false;
+        }
+
+        for (int ring = 0; ring < 8; ring++)
+            for (int dx = -ring; dx <= ring; dx++)
+                for (int dy = -ring; dy <= ring; dy++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != ring) continue;
+                    double px = Math.Clamp(x + dx * 75d, -575d, 575d);
+                    double py = Math.Clamp(y + dy * 75d, -375d, 375d);
+                    if (!Occupied(px, py)) return new Vector3((float)px, (float)py, 0f);
+                }
+        return new Vector3((float)x, (float)y, 0f);
     }
 
     private void LeftToggle_Click(object sender, RoutedEventArgs e)
@@ -169,7 +325,6 @@ public sealed partial class MainPage : Page
 
     private void Viewport_InvalidateLayout()
     {
-        // 列宽变化后 SwapChainPanel 会触发 SizeChanged；这里额外请求一次渲染确保不留白。
         _host?.Invalidate();
         UpdateHudPositions();
     }
@@ -180,25 +335,15 @@ public sealed partial class MainPage : Page
         bool on = box.IsChecked == true;
         switch (box.Name)
         {
-            case "ToggleInc":
-                _showInc = on;
-                break;
-            case "ToggleEm":
-                _showEm = on;
-                break;
-            case "ToggleBeams":
-                _showBeams = on;
-                break;
-            case "ToggleRays":
-                _showRays = on;
-                break;
+            case "ToggleInc": _showInc = on; break;
+            case "ToggleEm": _showEm = on; break;
+            case "ToggleBeams": _showBeams = on; break;
+            case "ToggleRays": _showRays = on; break;
             case "ToggleHud":
                 _showHud = on;
                 if (!on) ClearHuds();
                 break;
-            case "ToggleSnap":
-                _snap = on;
-                break;
+            case "ToggleSnap": _snap = on; break;
             case "ToggleInset":
                 _showInset = on;
                 InsetCard.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
@@ -207,15 +352,10 @@ public sealed partial class MainPage : Page
         if (_ready) Refresh(false);
     }
 
-    /// <summary>
-    /// 顶栏三个文字按钮统一用 TBrush 取当前主题资源，避免 ThemeResource 在
-    /// RequestedTheme 运行时切换后仍解析到旧主题色（深色下正文会变得不可读）。
-    /// </summary>
     private void ApplyToolButtons()
     {
         SaveButton.Foreground = TBrush("ObNeutralForeground1");
         LoadButton.Foreground = TBrush("ObNeutralForeground1");
-        // 「清空」保持危险色语义：品牌红在深色为 #E86D60、浅色为 #94070A，均满足正文对比度。
         ClearButton.Foreground = TBrush("ObBrandForeground1");
         SaveButton.Background = TBrush("ObNeutralBackground1");
         LoadButton.Background = TBrush("ObNeutralBackground1");
@@ -259,12 +399,17 @@ public sealed partial class MainPage : Page
         try
         {
             _scene = PresetLibrary.Load(id);
-            AlignAfterPresetOrLegacyLoad();
+            // 预设仍是旧模型定义：转换成零件装配体并对齐共同光轴（网站 loadPreset → alignHeights）。
+            double requestedZ = _scene.Elements.Count > 0 ? _scene.Elements[0].Pos.Z : 100d;
+            LegacyAssembly.Convert(_scene);
+            AssemblyResolver.AlignAxis(_scene, requestedZ);
+
             _currentPresetId = id;
             _selectedId = null;
+            _attachCandidateId = null;
             ResetCamera();
             Refresh(true);
-            _statusExtra = $"已载入预设（{_scene.Elements.Count} 个元件）";
+            _statusExtra = $"已载入预设（{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件）";
             UpdateStatus();
             foreach (var child in PresetHost.Children)
                 if (child is Button b && b.Tag is string tag)
@@ -287,7 +432,6 @@ public sealed partial class MainPage : Page
     private void ResetCamera()
     {
         _camera = new CameraState();
-        // 以场景包围盒中心为轨道中心，并据包围球计算初始距离（不再停在台面原点）。
         var scene = SceneGeometry.Build(_scene, new GeometryOptions
         {
             IsDark = App.CurrentApp.IsDark,
@@ -301,7 +445,7 @@ public sealed partial class MainPage : Page
         _host?.SetScene(scene, _camera);
     }
 
-    /// <summary>元件 + 结构件（网格，排除光束）的包围盒中心与包围球半径。</summary>
+    /// <summary>元件 + 零件（网格，排除光束）的包围盒中心与包围球半径。</summary>
     private static (Vector3 Center, float Radius) SceneBounds(RenderScene scene)
     {
         float minX = float.PositiveInfinity, minY = float.PositiveInfinity, minZ = float.PositiveInfinity;
@@ -332,14 +476,12 @@ public sealed partial class MainPage : Page
         return (float)Math.Clamp(radius / MathF.Max(0.1f, MathF.Sin(fov / 2f)) * 1.1f, 200d, 12000d);
     }
 
-    /// <summary>把相机同步到渲染宿主并刷新浮动条投影。</summary>
     private void ApplyCamera()
     {
         _host?.Camera = _camera;
         UpdateHudPositions();
     }
 
-    /// <summary>适应窗口：按包围球重设轨道中心和距离。</summary>
     private void FitView()
     {
         if (_renderScene is null) return;
@@ -349,22 +491,16 @@ public sealed partial class MainPage : Page
         ApplyCamera();
     }
 
-    /// <summary>视口右上角视角按钮：等轴测 / 俯视 / 正视 / 侧视 / 适应窗口。</summary>
     private void ViewPreset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button b) return;
         switch (b.Tag as string)
         {
-            case "iso":
-                _camera.YawDeg = -35f; _camera.PitchDeg = 28f; break;
-            case "top":
-                _camera.YawDeg = 0f; _camera.PitchDeg = 89f; break;
-            case "front":
-                _camera.YawDeg = 0f; _camera.PitchDeg = 0f; break;
-            case "side":
-                _camera.YawDeg = 90f; _camera.PitchDeg = 0f; break;
-            case "fit":
-                FitView(); return;
+            case "iso": _camera.YawDeg = -35f; _camera.PitchDeg = 28f; break;
+            case "top": _camera.YawDeg = 0f; _camera.PitchDeg = 89f; break;
+            case "front": _camera.YawDeg = 0f; _camera.PitchDeg = 0f; break;
+            case "side": _camera.YawDeg = 90f; _camera.PitchDeg = 0f; break;
+            case "fit": FitView(); return;
             default: return;
         }
         FitView();
@@ -372,61 +508,38 @@ public sealed partial class MainPage : Page
 
     private void Viewport_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        // 双击空白 = 适应窗口；双击元件仍保留选中语义，不打断拖拽。
         if (PickAt(e.GetPosition(Viewport)) is null) FitView();
         e.Handled = true;
     }
 
-    private void AddElement(string key)
+    private void DeleteEntity(string id)
     {
-        try
+        if (_scene.FindPart(id) is not null)
         {
-            var el = ElementLibrary.Create(key, _scene);
-            // 新元件默认对齐现有光轴高度（网站 setElementHeight(el, axisZ)）：取现有元件高度的中位数，
-            // 超出自身接杆可调范围时由 SetElementHeight 自动钳制。
-            var zs = _scene.Elements.Select(e => (double)e.Pos.Z).Where(double.IsFinite).OrderBy(z => z).ToArray();
-            double axisZ = zs.Length > 0 ? zs[zs.Length / 2] : 100d;
-            HeightAssembly.SetElementHeight(el, axisZ);
-            _scene.Add(el);
-            _selectedId = el.Id;
-            Refresh(true);
-            RecenterCamera();
-            _statusExtra = $"已添加 {el.Name}";
-            UpdateStatus();
+            _scene.RemovePart(id);
+            _statusExtra = "已删除零件（挂在它上面的零件留在原地）";
         }
-        catch (Exception ex)
+        else if (_scene.Remove(id))
         {
-            _statusExtra = $"添加失败：{ex.Message}";
-            UpdateStatus();
+            _statusExtra = "已删除光学件";
         }
-    }
+        else return;
 
-    private void DeleteElement(string id)
-    {
-        if (!_scene.Remove(id)) return;
         if (_selectedId == id) _selectedId = null;
+        _attachCandidateId = null;
         Refresh(true);
-        RecenterCamera();
-        _statusExtra = "已删除元件";
-        UpdateStatus();
-    }
-
-    /// <summary>增删元件后重新以场景包围盒中心为轨道中心（保留当前角度与距离）。</summary>
-    private void RecenterCamera()
-    {
-        if (_renderScene is null) return;
-        _camera.Target = SceneBounds(_renderScene).Center;
-        ApplyCamera();
     }
 
     private void ToggleVisibility(string id)
     {
         var el = _scene.FindById(id);
-        if (el is null) return;
-        el.Visible = !el.Visible;
-        if (!el.Visible && _selectedId == id) _selectedId = null;
+        if (el is not null) el.Visible = !el.Visible;
+        else if (_scene.FindPart(id) is { } part) part.Visible = !part.Visible;
+        else return;
+
+        if (_selectedId == id) _selectedId = null;
         Refresh(true);
-        _statusExtra = el.Visible ? "已显示元件" : "已隐藏元件";
+        _statusExtra = "已切换显示";
         UpdateStatus();
     }
 
@@ -434,9 +547,10 @@ public sealed partial class MainPage : Page
     {
         if (_selectedId == id) return;
         _selectedId = id;
-        if (_forkPopId is not null && _forkPopId != id) HideForkPop();
+        _attachCandidateId = null;
         Refresh(false);
         RebuildElementList();
+        RebuildPartList();
         RebuildProps();
         RebuildImaging();
     }
@@ -448,17 +562,17 @@ public sealed partial class MainPage : Page
         if (!_ready) return;
         try
         {
-            // 物理高度装配先行：SceneGeometry.Build 也会调 ComputeStack 并改写 el.Pos.Z，
-            // 但追迹在它之前 → 这里先同步一遍，保证 RayTracer 与几何层用同一高度。
-            foreach (var el in _scene.Elements) HeightAssembly.ComputeStack(el);
+            // 装配解析先行：零件树 → 世界位姿，并挑出「已装到接杆上」的光学件。
+            _resolved = AssemblyResolver.Resolve(_scene);
+            var traced = _resolved.TraceScene;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var options = new TraceOptions
             {
                 MaxSegments = 48,
-                Patterns = PatternBinder.Build(_scene),
+                Patterns = PatternBinder.Build(traced),
             };
-            _trace = RayTracer.Trace(_scene, options);
+            _trace = RayTracer.Trace(traced, options);
             _traceMs = sw.Elapsed.TotalMilliseconds;
 
             var hits = new Dictionary<string, GeometryHitSides>(StringComparer.Ordinal);
@@ -467,7 +581,9 @@ public sealed partial class MainPage : Page
 
             _renderScene = SceneGeometry.Build(_scene, new GeometryOptions
             {
+                Resolved = _resolved,
                 SelectedId = _selectedId,
+                HighlightId = _attachCandidateId,
                 IsDark = App.CurrentApp.IsDark,
                 ShowIncidentRays = _showInc,
                 ShowEmissionRays = _showEm,
@@ -475,13 +591,13 @@ public sealed partial class MainPage : Page
                 Beams = _trace.Beams,
                 HitSides = hits,
             });
-            // 光束默认开、光线默认关；只有「光线」开关打开时才叠加光线段。
             if (_showRays) SceneGeometry.AppendRays(_renderScene, _trace.Rays);
             _host?.SetScene(_renderScene, _camera);
 
             if (full)
             {
                 RebuildElementList();
+                RebuildPartList();
                 RebuildProps();
                 RebuildImaging();
             }
@@ -509,7 +625,11 @@ public sealed partial class MainPage : Page
                 seg += Math.Max(0, r.Points.Length - 1);
         string mode = _showBeams && _showRays ? "光束+光线" : _showBeams ? "光束" : _showRays ? "光线" : "无";
         StatusText.Text = $"显示：{mode} · {rays} 条光线 · {seg} 段 · 追迹 {_traceMs:0.0}ms";
-        StatusTip.Text = $"{_scene.Elements.Count} 个元件{(string.IsNullOrEmpty(_statusExtra) ? "" : " · " + _statusExtra)}";
+
+        int untraced = _resolved?.Optics.Values.Count(o => !o.Traced) ?? 0;
+        string pending = untraced > 0 ? $" · {untraced} 个还没装到接杆上（不追迹）" : "";
+        string extra = string.IsNullOrEmpty(_statusExtra) ? "" : " · " + _statusExtra;
+        StatusTip.Text = $"{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件{pending}{extra}";
     }
 
     // ── 视口指针交互 ────────────────────────────────────────────────────────
@@ -525,14 +645,7 @@ public sealed partial class MainPage : Page
         _lockAxis = null;
         Viewport.CapturePointer(e.Pointer);
 
-        if (p.Properties.IsRightButtonPressed)
-        {
-            _mode = DragMode.Pan;
-            SetCursor(InputSystemCursorShape.SizeAll);
-            e.Handled = true;
-            return;
-        }
-        if (p.Properties.IsMiddleButtonPressed)
+        if (p.Properties.IsRightButtonPressed || p.Properties.IsMiddleButtonPressed)
         {
             _mode = DragMode.Pan;
             SetCursor(InputSystemCursorShape.SizeAll);
@@ -542,47 +655,38 @@ public sealed partial class MainPage : Page
         if (!p.Properties.IsLeftButtonPressed) return;
 
         var hit = PickAt(p.Position);
-        var (hitId, role) = SplitPickTag(hit);
-        var el = hitId is null ? null : _scene.FindById(hitId);
-        if (el is not null && role == "#screw")
-        {
-            // 点螺丝：卸下（旋转上升淡出）。不进入拖拽态。
-            _mode = DragMode.None;
-            HideForkPop();
-            Select(el.Id);
-            BeginForkUnload(el);
-            Viewport.ReleasePointerCapture(e.Pointer);
-            e.Handled = true;
-            return;
-        }
-        if (el is not null && role == "#clamp")
-        {
-            // 点压块：在压块旁弹出「固定」按钮。不进入拖拽态。
-            _mode = DragMode.None;
-            Select(el.Id);
-            ShowForkPop(el);
-            Viewport.ReleasePointerCapture(e.Pointer);
-            e.Handled = true;
-            return;
-        }
-        HideForkPop();
-        if (el is not null)
-        {
-            // 网站 pointerdown 即选中：视口里单击（或起拖）元件就选中它，属性面板与浮动条同步展开。
-            Select(el.Id);
-            _mode = DragMode.Element;
-            _dragId = el.Id;
-            _startPos = el.Pos;
-            _planeStart = CameraMath.ScreenToPlane(_camera, (float)p.Position.X, (float)p.Position.Y,
-                (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, el.Pos.Z);
-            SetCursor(InputSystemCursorShape.SizeAll);
-        }
-        else
+        if (hit is null)
         {
             _mode = DragMode.Orbit;
             _pressWasEmpty = true;
             SetCursor(InputSystemCursorShape.SizeAll);
+            e.Handled = true;
+            return;
         }
+
+        // 点螺丝：拧入 / 拧出（不进入拖拽态）
+        if (_scene.FindPart(hit) is { Kind: PartKind.Screw } screw)
+        {
+            _mode = DragMode.None;
+            Select(screw.Id);
+            ToggleScrew(screw);
+            Viewport.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            return;
+        }
+
+        // 其余实体：选中并开始拖拽。拖着装配体上的零件 = 移动整个装配体（拆装用属性面板的「拆下」）。
+        Select(hit);
+        var (targetId, isPart) = DragTargetFor(hit);
+        _mode = DragMode.Entity;
+        _dragId = targetId;
+        _dragIsPart = isPart;
+        _dragStartPos = isPart
+            ? _scene.FindPart(targetId)?.Pos ?? Vector3.Zero
+            : _scene.FindById(targetId)?.Pos ?? Vector3.Zero;
+        _planeStart = CameraMath.ScreenToPlane(_camera, (float)p.Position.X, (float)p.Position.Y,
+            (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
+        SetCursor(InputSystemCursorShape.SizeAll);
         e.Handled = true;
     }
 
@@ -596,12 +700,11 @@ public sealed partial class MainPage : Page
 
         switch (_mode)
         {
-            case DragMode.Element when _dragId is not null:
+            case DragMode.Entity when _dragId is not null:
             {
-                var el = _scene.FindById(_dragId);
-                if (el is null || _planeStart is null) break;
+                if (_planeStart is null) break;
                 var hit = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y,
-                    (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, _startPos.Z);
+                    (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
                 if (hit is null) break;
                 var raw = hit.Value - _planeStart.Value;
                 bool shift = IsModifierDown(VirtualKey.Shift);
@@ -609,14 +712,24 @@ public sealed partial class MainPage : Page
                 else if (_lockAxis is null && (Math.Abs(raw.X) > 1 || Math.Abs(raw.Y) > 1))
                     _lockAxis = Math.Abs(raw.X) >= Math.Abs(raw.Y) ? "x" : "y";
 
-                double nx = _lockAxis == "y" ? _startPos.X : _startPos.X + raw.X;
-                double ny = _lockAxis == "x" ? _startPos.Y : _startPos.Y + raw.Y;
+                double nx = _lockAxis == "y" ? _dragStartPos.X : _dragStartPos.X + raw.X;
+                double ny = _lockAxis == "x" ? _dragStartPos.Y : _dragStartPos.Y + raw.Y;
                 if (_snap) { nx = Snap(nx); ny = Snap(ny); }
-                nx = Math.Clamp(Math.Round(nx, 2), -600d, 600d);
-                ny = Math.Clamp(Math.Round(ny, 2), -400d, 400d);
-                el.Pos = new Vector3((float)nx, (float)ny, _startPos.Z);
-                RealignForkIfFixed(el); // 已固定的压块随之重新对齐到最近孔位
-                Refresh(false); // 轻量刷新：位姿 + 重追迹 + 重画
+                nx = Math.Clamp(Math.Round(nx, 2), -575d, 575d);
+                ny = Math.Clamp(Math.Round(ny, 2), -375d, 375d);
+
+                if (_dragIsPart)
+                {
+                    if (_scene.FindPart(_dragId) is { } part) part.Pos = new Vector3((float)nx, (float)ny, 0f);
+                }
+                else if (_scene.FindById(_dragId) is { } el)
+                {
+                    el.Pos = new Vector3((float)nx, (float)ny, el.Pos.Z);
+                }
+
+                RealignFixedClamps();
+                UpdateAttachCandidate(new Vector3((float)nx, (float)ny, 0f));
+                Refresh(false);
                 break;
             }
             case DragMode.Orbit:
@@ -624,7 +737,6 @@ public sealed partial class MainPage : Page
                 float ox = (float)(p.X - _orbitLast.X);
                 float oy = (float)(p.Y - _orbitLast.Y);
                 _orbitLast = p;
-                // 抓着场景转：向右拖场景跟向右、向下拖场景跟向下翻（相机升高）。
                 _camera.YawDeg -= ox * 0.3f;
                 _camera.PitchDeg = Math.Clamp(_camera.PitchDeg + oy * 0.3f, -89f, 89f);
                 ApplyCamera();
@@ -647,9 +759,7 @@ public sealed partial class MainPage : Page
             default:
             {
                 var hoverTag = PickAt(p);
-                var (_, hoverRole) = SplitPickTag(hoverTag);
                 SetCursor(hoverTag is null ? InputSystemCursorShape.Arrow : InputSystemCursorShape.Hand);
-                if (hoverRole is not null) UpdateForkPopPosition();
                 break;
             }
         }
@@ -659,16 +769,20 @@ public sealed partial class MainPage : Page
     {
         if (_mode == DragMode.None) return;
         var p = e.GetCurrentPoint(Viewport).Position;
-        if (_mode == DragMode.Element && _pressMoved)
+
+        if (_mode == DragMode.Entity && _pressMoved)
         {
-            Refresh(true); // 拖拽结束补一次全量重建
-            _statusExtra = "已移动元件";
+            if (_attachCandidateId is not null) TryAttach();
+            _attachCandidateId = null;
+            Refresh(true);
+            if (string.IsNullOrEmpty(_statusExtra)) _statusExtra = "已移动";
             UpdateStatus();
         }
         else if (_pressWasEmpty && !_pressMoved)
         {
-            Select(null); // 点空白取消选中
+            Select(null);
         }
+
         _mode = DragMode.None;
         _dragId = null;
         _pressWasEmpty = false;
@@ -682,7 +796,6 @@ public sealed partial class MainPage : Page
         int delta = e.GetCurrentPoint(Viewport).Properties.MouseWheelDelta;
         var pos = e.GetCurrentPoint(Viewport).Position;
         float w = (float)Viewport.ActualWidth, h = (float)Viewport.ActualHeight;
-        // 以光标下的世界点为锚：改距离前后各取一次平面交点，补偿 Target 使该点不动。
         var before = CameraMath.ScreenToPlane(_camera, (float)pos.X, (float)pos.Y, w, h, _camera.Target.Z);
         _camera.Distance = (float)Math.Clamp(_camera.Distance * Math.Exp(-delta * 0.001), 200d, 12000d);
         if (before is not null)
@@ -705,7 +818,6 @@ public sealed partial class MainPage : Page
 
     private void SetCursor(InputSystemCursorShape shape)
     {
-        // ProtectedCursor 是 UIElement 的保护成员，只能在 Page 自身上设置（对子树生效）。
         ProtectedCursor = InputSystemCursor.Create(shape);
     }
 
@@ -748,12 +860,12 @@ public sealed partial class MainPage : Page
 
         if (_selectedId is null)
         {
-            if (e.Key == VirtualKey.Escape) { e.Handled = true; }
+            if (e.Key == VirtualKey.Escape) e.Handled = true;
             return;
         }
 
         if (e.Key == VirtualKey.Escape) { Select(null); e.Handled = true; return; }
-        if (e.Key == VirtualKey.Delete) { DeleteElement(_selectedId); e.Handled = true; return; }
+        if (e.Key == VirtualKey.Delete) { DeleteEntity(_selectedId); e.Handled = true; return; }
 
         if (shift)
         {
@@ -783,26 +895,88 @@ public sealed partial class MainPage : Page
         }
     }
 
-    /// <summary>浮动条的六自由度步进；key 与 FloatingElementControl.DOFS 一致。</summary>
+    /// <summary>
+    /// 浮动条 / 键盘的步进。位姿现在按实体类型分流：
+    /// XY 移动的是装配体的根零件（散件移自己），高度改接杆插入深度，角度改光学件朝向。
+    /// </summary>
     private void Step(string id, string key, double sign, bool fine = false)
     {
-        var el = _scene.FindById(id);
-        if (el is null) return;
         double d = sign * (fine ? 0.1d : 1d);
+        var el = _scene.FindById(id);
+        var part = _scene.FindPart(id);
+
         switch (key)
         {
-            case "pos.x": el.Pos = new Vector3((float)Math.Clamp(el.Pos.X + d, -600d, 600d), el.Pos.Y, el.Pos.Z); break;
-            case "pos.y": el.Pos = new Vector3(el.Pos.X, (float)Math.Clamp(el.Pos.Y + d, -400d, 400d), el.Pos.Z); break;
-            // 高度步进 = 滑动接杆（HeightAssembly.StepHeight）：改 postSlide，钳制在支架的可调范围；
-            // mount == "none"（无堆栈）时该方法退化为直接改 pos.z 并钳制到 [TableZ0, TableZ1]。
-            case "pos.z": HeightAssembly.StepHeight(el, d); break;
-            case "yaw": el.Yaw += d; break;
-            case "pitch": el.Pitch += d; break;
-            case "roll": el.Roll += d; break;
+            case "pos.x":
+            case "pos.y":
+                MoveEntityXY(id, key == "pos.x" ? d : 0d, key == "pos.y" ? d : 0d);
+                break;
+
+            case "pos.z":
+            {
+                string? postId = part?.Kind == PartKind.Post ? part.Id : PostOfOptic(el);
+                if (postId is not null && _resolved is not null)
+                    AssemblyResolver.StepPostSlide(_scene, _resolved, postId, d);
+                break;
+            }
+
+            case "yaw":
+                if (el is not null) el.Yaw += d;
+                else if (part?.Kind == PartKind.Mount) part.Params.Set("yaw", part.GetDouble("yaw", 0d) + d);
+                break;
+            case "pitch":
+                if (el is not null) el.Pitch += d;
+                break;
+            case "roll":
+                if (el is not null) el.Roll += d;
+                break;
         }
-        // 已固定的压块跟着 XY 重新对齐最近孔位（网站 syncForkToBase）。
-        if (key == "pos.x" || key == "pos.y") RealignForkIfFixed(el);
+
+        RealignFixedClamps();
         Refresh(false);
+    }
+
+    /// <summary>平移一个实体：装配体上的零件 / 光学件移动的是装配体根零件，散件移动自己。</summary>
+    private void MoveEntityXY(string id, double dx, double dy)
+    {
+        var (targetId, isPart) = DragTargetFor(id);
+        if (isPart)
+        {
+            if (_scene.FindPart(targetId) is not { } part) return;
+            part.Pos = new Vector3(
+                (float)Math.Clamp(part.Pos.X + dx, -575d, 575d),
+                (float)Math.Clamp(part.Pos.Y + dy, -375d, 375d),
+                0f);
+        }
+        else if (_scene.FindById(targetId) is { } el)
+        {
+            el.Pos = new Vector3(
+                (float)Math.Clamp(el.Pos.X + dx, -575d, 575d),
+                (float)Math.Clamp(el.Pos.Y + dy, -375d, 375d),
+                el.Pos.Z);
+        }
+    }
+
+    /// <summary>拖动 / 步进时真正移动的对象：装配体里的零件或已装光学件 → 根零件；散件 → 自己。</summary>
+    private (string Id, bool IsPart) DragTargetFor(string pickedId)
+    {
+        if (_scene.FindPart(pickedId) is { } part)
+            return (AssemblyResolver.RootOf(_scene, part.Id), true);
+
+        var el = _scene.FindById(pickedId);
+        if (el?.MountPartId is not null)
+            return (AssemblyResolver.RootOf(_scene, el.MountPartId), true);
+
+        return (pickedId, false);
+    }
+
+    /// <summary>光学件所在装配体里的接杆 id（没装到接杆上时返回 null）。</summary>
+    private string? PostOfOptic(OpticalElement? el)
+    {
+        if (el?.MountPartId is null) return null;
+        var mount = _scene.FindPart(el.MountPartId);
+        var post = mount?.ParentId is null ? null : _scene.FindPart(mount.ParentId);
+        return post?.Kind == PartKind.Post ? post.Id : null;
     }
 
     // ── 存档 / 读档 / 清空 ──────────────────────────────────────────────────
@@ -810,8 +984,6 @@ public sealed partial class MainPage : Page
     private static void InitPicker(object picker)
     {
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.RootWindow!);
-        // WinUI 3 必须用 WinRT.Interop 帮助类；手写 ComImport 接口在 CsWinRT 下无法从
-        // FileSavePicker / FileOpenPicker 的运行时对象转换（会抛 Invalid cast）。
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
     }
 
@@ -849,18 +1021,52 @@ public sealed partial class MainPage : Page
             if (file is null) return;
             string json = await FileIO.ReadTextAsync(file);
             _scene = SceneJson.Load(json);
-            AlignAfterArchiveLoad(JsonEveryElementHasPostSlide(json));
+
+            // 旧存档（没有 parts 数组）：按元件自带的结构件参数生成整套零件。
+            if (_scene.Parts.Count == 0)
+            {
+                double requestedZ = _scene.Elements.Count > 0 ? _scene.Elements[0].Pos.Z : 100d;
+                bool everyHasSlide = JsonEveryElementHasPostSlide(json);
+                LegacyAssembly.Convert(_scene);
+                if (!everyHasSlide) AssemblyResolver.AlignAxis(_scene, requestedZ);
+            }
+
             _selectedId = null;
+            _attachCandidateId = null;
             _currentPresetId = null;
             ResetCamera();
             Refresh(true);
-            _statusExtra = $"已载入 {_scene.Elements.Count} 个元件";
+            _statusExtra = $"已载入 {_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件";
             UpdateStatus();
         }
         catch (Exception ex)
         {
             _statusExtra = $"读档失败：{ex.Message}";
             UpdateStatus();
+        }
+    }
+
+    /// <summary>原始存档 JSON 的 elements 是否每一项都带数值型 postSlide（网站「新存档」判据）。</summary>
+    private static bool JsonEveryElementHasPostSlide(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("elements", out var arr) ||
+                arr.ValueKind != System.Text.Json.JsonValueKind.Array) return false;
+            int n = 0;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+                if (!item.TryGetProperty("postSlide", out var v) ||
+                    v.ValueKind != System.Text.Json.JsonValueKind.Number) return false;
+                n++;
+            }
+            return n > 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -873,7 +1079,7 @@ public sealed partial class MainPage : Page
         var dialog = new ContentDialog
         {
             Title = "清空",
-            Content = "清空所有元件？",
+            Content = "清空所有光学件与零件？",
             PrimaryButtonText = "确定",
             CloseButtonText = "取消",
             XamlRoot = RootGrid.XamlRoot,
@@ -881,10 +1087,12 @@ public sealed partial class MainPage : Page
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary) return;
         _scene.Elements.Clear();
+        _scene.Parts.Clear();
         _selectedId = null;
+        _attachCandidateId = null;
         _currentPresetId = null;
         Refresh(true);
-        _statusExtra = "已清空所有元件";
+        _statusExtra = "已清空";
         UpdateStatus();
     }
 }

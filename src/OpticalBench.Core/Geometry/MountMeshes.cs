@@ -381,7 +381,7 @@ public static class MountMeshes
         addPart(screwMesh, screwMat, ScrewTagSuffix);
     }
 
-    private static float BuildProceduralStage(Action<MeshData, MaterialSpec> add,
+    internal static float BuildProceduralStage(Action<MeshData, MaterialSpec> add,
         string stageKey, Vector3 origin, bool isDark)
     {
         void Add(MeshData local, MaterialSpec mat) => add(local.BakeWorld(origin), mat);

@@ -128,6 +128,10 @@ public static class ForkClamp
     public static ForkState? NearestHole(Vector3 axisCenter, double currentAngleDeg) =>
         NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, ScrewR0);
 
+    /// <summary>带上当前螺丝半径的最近孔位（零件层 <c>ClampRig</c> 用；半径作为次优排序项）。</summary>
+    public static ForkState? NearestHole(Vector3 axisCenter, double currentAngleDeg, double currentScrewR) =>
+        NearestHoleCore(axisCenter.X, axisCenter.Y, currentAngleDeg, currentScrewR);
+
     /// <summary>候选孔位（内部用）。</summary>
     private readonly record struct HoleHit(double X, double Y, double R, double Ang);
 

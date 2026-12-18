@@ -124,9 +124,13 @@
                                    FontWeight="{StaticResource ObWeightSemibold}"
                                    Foreground="{ThemeResource ObNeutralForeground2}"
                                    Margin="0,0,0,8" />
-                        <Grid x:Name="LibraryGrid" Margin="0,0,0,12" />
+                        <TextBlock Text="单击放到桌面 · 拖到桌面指定位置 · 拖到零件上装配"
+                                   FontSize="{ThemeResource ObFontSizeBase100}"
+                                   Foreground="{ThemeResource ObNeutralForeground3}"
+                                   TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <StackPanel x:Name="LibraryHost" Margin="0,0,0,12" />
                         <Grid Margin="0,0,0,8">
-                            <TextBlock Text="场景元件" FontSize="{ThemeResource ObFontSizeBase300}"
+                            <TextBlock Text="场景光学件" FontSize="{ThemeResource ObFontSizeBase300}"
                                        FontWeight="{StaticResource ObWeightSemibold}"
                                        Foreground="{ThemeResource ObNeutralForeground2}" />
                             <TextBlock x:Name="ElementCount" HorizontalAlignment="Right"
@@ -134,11 +138,20 @@
                                        Foreground="{ThemeResource ObBrandForeground1}" />
                         </Grid>
                         <StackPanel x:Name="ElementListHost" />
+                        <Grid Margin="0,12,0,8">
+                            <TextBlock Text="场景零件" FontSize="{ThemeResource ObFontSizeBase300}"
+                                       FontWeight="{StaticResource ObWeightSemibold}"
+                                       Foreground="{ThemeResource ObNeutralForeground2}" />
+                            <TextBlock x:Name="PartCount" HorizontalAlignment="Right"
+                                       FontSize="{ThemeResource ObFontSizeBase200}"
+                                       Foreground="{ThemeResource ObBrandForeground1}" />
+                        </Grid>
+                        <StackPanel x:Name="PartListHost" />
                         <TextBlock x:Name="LeftHint" Margin="0,12,0,0"
                                    FontSize="{ThemeResource ObFontSizeBase200}"
                                    Foreground="{ThemeResource ObNeutralForeground3}"
                                    TextWrapping="Wrap"
-                                   Text="点浮动条、列表或画布选中元件；点画布空白取消选中。拖动平移（Shift 锁轴，自动吸附 25 mm 孔位）。方向键微调 XY，Shift+方向键调角度，Alt+方向键调滚转，PageUp/Down 调高度，Esc 取消选中，Delete 删除。" />
+                                   Text="装配：把零件拖到另一个兼容的零件上就装上去（接杆→套筒、镜架→接杆、光学件→镜架、压块→套筒、螺丝→压块）；光学件装到接杆上之后才参与追迹。拖动装配体 = 整体移动，拆开用属性面板的「拆下」。点螺丝拧入/拧出。方向键微调 XY，Shift+方向键调角度，Alt+方向键调滚转，PageUp/Down 调高度，Esc 取消选中，Delete 删除。" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
@@ -171,19 +184,6 @@
 
                 <!-- 浮动条覆盖层：空白区域不拦截指针 -->
                 <Canvas x:Name="HudCanvas">
-                    <!-- 压块旁弹出的「固定」按钮（点压块出现 → 点它触发固定动画） -->
-                    <Border x:Name="ForkPop" Visibility="Collapsed"
-                            Background="{ThemeResource ObNeutralBackground1}"
-                            BorderBrush="{ThemeResource ObBrandStroke1}"
-                            BorderThickness="{StaticResource ObBorderAll}"
-                            CornerRadius="{StaticResource ObCornerXLarge}"
-                            Padding="{StaticResource ObPadXXS}"
-                            Translation="0,0,16">
-                        <Border.Shadow><ThemeShadow /></Border.Shadow>
-                        <Button x:Name="ForkFixButton" Content="固定" Click="ForkFixButton_Click"
-                                FontSize="{StaticResource ObFontSizeBase200}"
-                                Padding="{StaticResource ObPadXS}" />
-                    </Border>
                 </Canvas>
 
                 <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="{StaticResource ObPadS}"
@@ -267,5 +267,19 @@
                            Foreground="{ThemeResource ObNeutralForeground3}" />
             </Grid>
         </Border>
+
+        <!-- 从零件库拖出来时跟着指针的标签（不拦截指针） -->
+        <Canvas x:Name="GhostCanvas" Grid.RowSpan="3" IsHitTestVisible="False" Canvas.ZIndex="10">
+            <Border x:Name="DragGhost" Visibility="Collapsed"
+                    Background="{ThemeResource ObNeutralBackground1}"
+                    BorderBrush="{ThemeResource ObBrandStroke1}"
+                    BorderThickness="{StaticResource ObBorderAll}"
+                    CornerRadius="{StaticResource ObCornerMedium}"
+                    Padding="{StaticResource ObPadXS}">
+                <TextBlock x:Name="DragGhostText"
+                           FontSize="{StaticResource ObFontSizeBase200}"
+                           Foreground="{ThemeResource ObNeutralForeground1}" />
+            </Border>
+        </Canvas>
     </Grid>
 </Page>

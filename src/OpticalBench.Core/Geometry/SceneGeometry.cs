@@ -15,6 +15,10 @@ public readonly record struct HitSides(int Plus, int Minus);
 public sealed class GeometryOptions
 {
     public string? SelectedId { get; init; }
+
+    /// <summary>额外高亮的实体 id（拖动装配时提示「松手会装到它上面」）。</summary>
+    public string? HighlightId { get; init; }
+
     public bool IsDark { get; init; }
     public bool ShowIncidentRays { get; init; } = true;
     public bool ShowEmissionRays { get; init; } = true;
@@ -30,6 +34,9 @@ public sealed class GeometryOptions
 
     /// <summary>每元件 id → plus/minus 命中计数；为空时按最近光源估计背光侧。</summary>
     public IReadOnlyDictionary<string, HitSides>? HitSides { get; init; }
+
+    /// <summary>装配解析结果；为空时 <see cref="SceneGeometry.Build"/> 自己解析一次。</summary>
+    public ResolvedScene? Resolved { get; init; }
 }
 
 /// <summary>
@@ -46,6 +53,8 @@ public static class SceneGeometry
         ArgumentNullException.ThrowIfNull(scene);
         options ??= new GeometryOptions();
 
+        var resolved = options.Resolved ?? AssemblyResolver.Resolve(scene);
+
         var result = new RenderScene
         {
             Table = TableSpec.Default,
@@ -55,43 +64,90 @@ public static class SceneGeometry
         };
 
         var textures = PatternBinder.Build(scene);
-        var selectedBodies = new List<MeshPart>();
-        var selectedAll = new List<MeshPart>();
+        var selectedMeshes = new List<MeshPart>();
+        var highlightMeshes = new List<MeshPart>();
 
+        // ---- 零件（结构件 / 紧固件）----
+        foreach (var part in scene.Parts)
+        {
+            if (!part.Visible) continue;
+            var state = resolved.Part(part.Id);
+            if (state is null) continue;
+
+            // 镜架朝向跟随装在里面的光学件的背光侧；其余零件不受影响。
+            int back = 1;
+            if (state.OpticId is not null && options.HitSides is not null &&
+                options.HitSides.TryGetValue(state.OpticId, out var partHits) &&
+                partHits.Plus + partHits.Minus > 0)
+                back = partHits.Plus >= partHits.Minus ? 1 : -1;
+
+            var meshes = PartMeshes.Build(scene, resolved, part, options.IsDark, back);
+            result.Meshes.AddRange(meshes);
+            if (options.SelectedId is not null &&
+                string.Equals(part.Id, options.SelectedId, StringComparison.Ordinal))
+                selectedMeshes.AddRange(meshes);
+            if (options.HighlightId is not null &&
+                string.Equals(part.Id, options.HighlightId, StringComparison.Ordinal))
+                highlightMeshes.AddRange(meshes);
+        }
+
+        // ---- 光学件：装进镜架的按解析位姿画；还没装的平躺在桌面上 ----
         foreach (var el in scene.Elements)
         {
             if (!el.Visible) continue;
+            var state = resolved.Optic(el.Id);
+            var texture = textures.TryGetValue(el.Id, out var tex) ? tex : null;
 
-            // 物理高度装配（接杆定长 + 支架内滑动）：先同步 el.Pos.Z，再判背光侧、建本体与结构件，同一高度口径。
-            HeightAssembly.ComputeStack(el);
-            int back = ResolveBackSide(el, options, scene);
-
-            var bodies = ElementMeshes.Build(el, options.IsDark, back,
-                textures.TryGetValue(el.Id, out var tex) ? tex : null);
-            var mounts = MountMeshes.Build(el, options.IsDark, back);
+            IReadOnlyList<MeshPart> bodies;
+            if (state?.Mounted == true)
+            {
+                int back = ResolveBackSide(el, options, resolved.TraceScene);
+                bodies = ElementMeshes.Build(el, options.IsDark, back, texture);
+            }
+            else
+            {
+                // 没装上镜架：平放在桌面上（光轴朝上），最低点落在台面。
+                var clone = el.Clone();
+                clone.Pos = new Vector3(el.Pos.X, el.Pos.Y, 0f);
+                clone.Yaw = 0;
+                clone.Pitch = -90;
+                clone.Roll = 0;
+                bodies = PartMeshes.RestOnTable(ElementMeshes.Build(clone, options.IsDark, 1, texture));
+            }
 
             result.Meshes.AddRange(bodies);
-            result.Meshes.AddRange(mounts);
 
             if (options.SelectedId is not null &&
                 string.Equals(el.Id, options.SelectedId, StringComparison.Ordinal))
             {
                 result.SelectedTag = el.Id;
-                selectedBodies.AddRange(bodies);
-                selectedAll.AddRange(bodies);
-                selectedAll.AddRange(mounts);
+                selectedMeshes.AddRange(bodies);
             }
+            if (options.HighlightId is not null &&
+                string.Equals(el.Id, options.HighlightId, StringComparison.Ordinal))
+                highlightMeshes.AddRange(bodies);
         }
 
-        if (result.SelectedTag is not null)
+        if (options.SelectedId is not null && selectedMeshes.Count > 0)
         {
-            var selected = scene.FindById(result.SelectedTag);
-            if (selected is not null)
-            {
-                result.Outlines.AddRange(ExtractFeatureEdges(selectedBodies));
-                var ring = BuildGroundRing(selected, selectedAll, options.IsDark);
-                result.Rings.Add(ring);
-            }
+            result.SelectedTag = options.SelectedId;
+            result.Outlines.AddRange(ExtractFeatureEdges(selectedMeshes));
+
+            var selectedElement = scene.FindById(options.SelectedId);
+            Vector3 center = selectedElement is not null
+                ? selectedElement.Pos
+                : resolved.Part(options.SelectedId)?.Axis ?? Vector3.Zero;
+            result.Rings.Add(BuildGroundRing(center, selectedMeshes, options.IsDark));
+        }
+
+        if (options.HighlightId is not null && highlightMeshes.Count > 0)
+        {
+            result.Outlines.AddRange(ExtractFeatureEdges(highlightMeshes));
+            var highlightElement = scene.FindById(options.HighlightId);
+            Vector3 highlightCenter = highlightElement is not null
+                ? highlightElement.Pos
+                : resolved.Part(options.HighlightId)?.Axis ?? Vector3.Zero;
+            result.Rings.Add(BuildGroundRing(highlightCenter, highlightMeshes, options.IsDark));
         }
 
         // 光束体积网格：ShowBeams 为真且拿到光束包络时生成；
@@ -129,7 +185,7 @@ public static class SceneGeometry
     }
 
     /// <summary>website backSide：命中统计优先，否则按最近光源与元件法向估计。</summary>
-    private static int ResolveBackSide(OpticalElement el, GeometryOptions options, Scene scene)
+    private static int ResolveBackSide(OpticalElement el, GeometryOptions options, Scene traced)
     {
         if (options.HitSides is not null && options.HitSides.TryGetValue(el.Id, out var hits)
             && hits.Plus + hits.Minus > 0)
@@ -137,7 +193,7 @@ public static class SceneGeometry
 
         OpticalElement? nearest = null;
         double best = double.PositiveInfinity;
-        foreach (var src in scene.Sources)
+        foreach (var src in traced.Sources)
         {
             if (!src.Visible) continue;
             var dd = (el.Pos - src.Pos).LengthSquared();
@@ -225,7 +281,7 @@ public static class SceneGeometry
         return new Vector3(float.Parse(parts[0]), float.Parse(parts[1]), float.Parse(parts[2]));
     }
 
-    private static GroundRing BuildGroundRing(OpticalElement el, IReadOnlyList<MeshPart> parts, bool dark)
+    private static GroundRing BuildGroundRing(Vector3 center, IReadOnlyList<MeshPart> parts, bool dark)
     {
         float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
         float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
@@ -238,7 +294,7 @@ public static class SceneGeometry
         float radius = float.IsPositiveInfinity(minX)
             ? 12f
             : MathF.Max(maxX - minX, maxY - minY) * 0.5f + 6f;
-        return new GroundRing(new Vector3(el.Pos.X, el.Pos.Y, 0.8f), radius,
+        return new GroundRing(new Vector3(center.X, center.Y, 0.8f), radius,
             ScenePalette.Get("SelectionOutline", dark));
     }
 }

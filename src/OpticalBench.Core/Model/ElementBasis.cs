@@ -16,10 +16,16 @@ public readonly record struct ElementBasis(Vector3 Pos, Vector3 U, Vector3 V, Ve
     public static ElementBasis Of(OpticalElement element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        var (x, y, z) = EulerAxes(element.Yaw, element.Pitch, element.Roll);
-        return element.FaceBase
-            ? new ElementBasis(element.Pos, y, z, x)
-            : new ElementBasis(element.Pos, x, y, z);
+        return Of(element.Pos, element.Yaw, element.Pitch, element.Roll, element.FaceBase);
+    }
+
+    /// <summary>
+    /// 由显式位姿构造局部坐标系（零件层用：镜架 / 光学件的中心与朝向可能来自装配解析而不是元件自身）。
+    /// </summary>
+    public static ElementBasis Of(Vector3 pos, double yaw, double pitch, double roll, bool faceBase)
+    {
+        var (x, y, z) = EulerAxes(yaw, pitch, roll);
+        return faceBase ? new ElementBasis(pos, y, z, x) : new ElementBasis(pos, x, y, z);
     }
 
     /// <summary>

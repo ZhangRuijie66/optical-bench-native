@@ -26,6 +26,12 @@ public sealed class OpticalElement
     /// <summary>参数集合（含 mount / post / stage / tube 等结构件字段）。</summary>
     public ParamBag Params { get; set; } = new();
 
+    /// <summary>
+    /// 装在哪个镜架零件上（<see cref="PartKind.Mount"/>）；null = 还没装上镜架，单独摆在桌面上。
+    /// 只有装进镜架、且镜架装在接杆上之后，这个光学件才参与光路追迹。
+    /// </summary>
+    public string? MountPartId { get; set; }
+
     // 便捷转发，避免调用方每次都写 .Params
     public double GetDouble(string key, double fallback = 0d) => Params.GetDouble(key, fallback);
     public string GetString(string key, string fallback = "") => Params.GetString(key, fallback);
@@ -43,6 +49,7 @@ public sealed class OpticalElement
         Roll = Roll,
         Visible = Visible,
         FaceBase = FaceBase,
+        MountPartId = MountPartId,
         Params = Params.Clone(),
     };
 }

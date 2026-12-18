@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Model;
 
 namespace OpticalBench.Core.Serialization;
@@ -16,18 +17,63 @@ public static class SceneJson
     private static readonly HashSet<string> CoreKeys = new(StringComparer.Ordinal)
     {
         "id", "type", "name", "visible", "pos", "yaw", "pitch", "roll", "faceBase",
+        "mountId",
     };
 
-    /// <summary>按网站 actions.save 的格式导出（带 app/version，2 空格缩进，丢弃 _ 开头键）。</summary>
+    /// <summary>
+    /// 导出存档。格式与网站兼容：顶层 app/version/elements，元件参数平铺；
+    /// 新模型额外写出 <c>parts</c> 数组（零件）与元件的 <c>mountId</c>（装在哪个镜架上）。
+    /// <para>
+    /// 场景里有零件时，会先把零件装配体回写成旧的元件结构件字段（mount / post / holder / stage /
+    /// postSlide / 压块三件套），这样网站版读同一份存档仍然能画出整套结构件。
+    /// </para>
+    /// </summary>
     public static string Save(Scene scene)
     {
         ArgumentNullException.ThrowIfNull(scene);
+        LegacyAssembly.WriteBackLegacyParams(scene);
+
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
         {
             writer.WriteStartObject();
             writer.WriteString("app", "optical-bench");
             writer.WriteNumber("version", 1);
+
+            if (scene.Parts.Count > 0)
+            {
+                writer.WriteStartArray("parts");
+                foreach (var part in scene.Parts)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", part.Id);
+                    writer.WriteString("kind", PartKindNames.ToWireName(part.Kind));
+                    writer.WriteString("model", part.ModelKey);
+                    writer.WriteString("name", part.Name);
+                    writer.WriteBoolean("visible", part.Visible);
+                    writer.WriteStartArray("pos");
+                    writer.WriteNumberValue(part.Pos.X);
+                    writer.WriteNumberValue(part.Pos.Y);
+                    writer.WriteNumberValue(part.Pos.Z);
+                    writer.WriteEndArray();
+                    if (part.ParentId is not null) writer.WriteString("parent", part.ParentId);
+                    foreach (var kv in part.Params.ToDictionary())
+                    {
+                        if (kv.Key.StartsWith("_", StringComparison.Ordinal)) continue;
+                        switch (kv.Value)
+                        {
+                            case double d: writer.WriteNumber(kv.Key, d); break;
+                            case int i: writer.WriteNumber(kv.Key, i); break;
+                            case bool b: writer.WriteBoolean(kv.Key, b); break;
+                            case string s: writer.WriteString(kv.Key, s); break;
+                            default: writer.WriteString(kv.Key, Convert.ToString(kv.Value, CultureInfo.InvariantCulture) ?? string.Empty); break;
+                        }
+                    }
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+
             writer.WriteStartArray("elements");
 
             foreach (var el in scene.Elements)
@@ -46,6 +92,7 @@ public static class SceneJson
                 writer.WriteNumber("pitch", el.Pitch);
                 writer.WriteNumber("roll", el.Roll);
                 writer.WriteBoolean("faceBase", el.FaceBase);
+                if (el.MountPartId is not null) writer.WriteString("mountId", el.MountPartId);
 
                 // 结构件与参数平铺到顶层，与网站读档兼容
                 foreach (var kv in el.Params.ToDictionary())
@@ -101,6 +148,21 @@ public static class SceneJson
                 throw new FormatException("存档格式不正确：elements 必须是数组");
 
             var scene = new Scene();
+
+            // 零件（可选）：新模型才有；旧存档没有这个数组，保持旧模型原样，由调用方决定是否转换。
+            if (root.TryGetProperty("parts", out var partsArray) &&
+                partsArray.ValueKind == JsonValueKind.Array)
+            {
+                int partIndex = 0;
+                foreach (var item in partsArray.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object)
+                        throw new FormatException($"存档格式不正确：parts 第 {partIndex + 1} 项必须是对象");
+                    scene.Parts.Add(ReadPart(item, partIndex + 1));
+                    partIndex++;
+                }
+            }
+
             int index = 0;
             foreach (var item in array.EnumerateArray())
             {
@@ -128,6 +190,7 @@ public static class SceneJson
             Yaw = DoubleOrNull(item, "yaw") ?? schema.DefaultYaw,
             Pitch = DoubleOrNull(item, "pitch") ?? schema.DefaultPitch,
             Roll = DoubleOrNull(item, "roll") ?? schema.DefaultRoll,
+            MountPartId = StringOrNull(item, "mountId"),
             Params = new ParamBag(),
         };
 
@@ -180,7 +243,47 @@ public static class SceneJson
                 // 数组/对象：ParamBag 只存标量，忽略
             }
         }
-        return element;
+            return element;
+        }
+
+    private static Part ReadPart(JsonElement item, int index)
+    {
+        var kind = PartKindNames.Parse(StringOrNull(item, "kind"));
+        var model = StringOrNull(item, "model")
+                    ?? throw new FormatException($"存档格式不正确：parts 第 {index} 项缺少 model 字段");
+        var part = new Part
+        {
+            Id = StringOrNull(item, "id") ?? Scene.NewId("part-" + model.ToLowerInvariant(), index),
+            Kind = kind,
+            ModelKey = model,
+            Name = StringOrNull(item, "name") ?? model,
+            Visible = BoolOrNull(item, "visible") ?? true,
+            ParentId = StringOrNull(item, "parent"),
+            Pos = ReadPos(item, Vector3.Zero),
+            Params = new ParamBag(),
+        };
+
+        foreach (var prop in item.EnumerateObject())
+        {
+            if (prop.Name is "id" or "kind" or "model" or "name" or "visible" or "pos" or "parent") continue;
+            if (prop.Name.StartsWith("_", StringComparison.Ordinal)) continue;
+            switch (prop.Value.ValueKind)
+            {
+                case JsonValueKind.Number when prop.Value.TryGetDouble(out var number):
+                    part.Params.Set(prop.Name, number);
+                    break;
+                case JsonValueKind.True:
+                    part.Params.Set(prop.Name, true);
+                    break;
+                case JsonValueKind.False:
+                    part.Params.Set(prop.Name, false);
+                    break;
+                case JsonValueKind.String:
+                    part.Params.Set(prop.Name, prop.Value.GetString() ?? string.Empty);
+                    break;
+            }
+        }
+        return part;
     }
 
     private static Vector3 ReadPos(JsonElement item, Vector3 fallback)

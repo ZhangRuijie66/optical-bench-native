@@ -13,6 +13,12 @@ public sealed class Scene
 
     public List<OpticalElement> Elements { get; set; } = [];
 
+    /// <summary>
+    /// 结构件 / 紧固件（底座、接杆支架、接杆、镜架、压块、螺丝）。
+    /// 零件与元件分开摆放，靠 <see cref="Part.ParentId"/> 与 <see cref="OpticalElement.MountPartId"/> 组装。
+    /// </summary>
+    public List<Part> Parts { get; set; } = [];
+
     /// <summary>光源（laser/collimated/point/diverging）。</summary>
     public IEnumerable<OpticalElement> Sources => Elements.Where(e => IsSource(e.Type));
 
@@ -22,6 +28,17 @@ public sealed class Scene
     public OpticalElement? FindById(string id) =>
         Elements.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
 
+    public Part? FindPart(string id) =>
+        Parts.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+
+    /// <summary>挂在某个零件上的子零件（不含光学件）。</summary>
+    public IEnumerable<Part> ChildrenOf(string id) =>
+        Parts.Where(p => string.Equals(p.ParentId, id, StringComparison.Ordinal));
+
+    /// <summary>装在某个镜架上的光学件（一个镜架最多装一件）。</summary>
+    public OpticalElement? OpticIn(string mountPartId) =>
+        Elements.FirstOrDefault(e => string.Equals(e.MountPartId, mountPartId, StringComparison.Ordinal));
+
     public IEnumerable<OpticalElement> OfType(ElementType type) => Elements.Where(e => e.Type == type);
 
     public void Add(OpticalElement element)
@@ -30,10 +47,31 @@ public sealed class Scene
         Elements.Add(element);
     }
 
+    public void AddPart(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        Parts.Add(part);
+    }
+
     public bool Remove(string id)
     {
         var el = FindById(id);
         return el is not null && Elements.Remove(el);
+    }
+
+    /// <summary>
+    /// 删除一个零件。子零件不会被连带删除，而是脱离装配留在原地（<see cref="Part.ParentId"/> 置空）；
+    /// 装在这个镜架上的光学件同样脱离（<see cref="OpticalElement.MountPartId"/> 置空）。
+    /// </summary>
+    public bool RemovePart(string id)
+    {
+        var part = FindPart(id);
+        if (part is null) return false;
+        foreach (var child in Parts.Where(p => string.Equals(p.ParentId, id, StringComparison.Ordinal)))
+            child.ParentId = null;
+        foreach (var el in Elements.Where(e => string.Equals(e.MountPartId, id, StringComparison.Ordinal)))
+            el.MountPartId = null;
+        return Parts.Remove(part);
     }
 
     /// <summary>取下一个自增序号（网站 state.seq[key] = (seq[key] ?? 0) + 1）。</summary>

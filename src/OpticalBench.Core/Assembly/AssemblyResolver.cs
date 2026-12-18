@@ -1,0 +1,535 @@
+using System.Numerics;
+using OpticalBench.Core.Catalog;
+using OpticalBench.Core.Model;
+
+namespace OpticalBench.Core.Assembly;
+
+/// <summary>一个零件解析后的世界状态。</summary>
+/// <param name="Id">零件 id</param>
+/// <param name="Kind">零件种类</param>
+/// <param name="ModelKey">型号键</param>
+/// <param name="ParentId">父零件 id（null = 单独摆在桌面上）</param>
+/// <param name="Axis">竖直轴线的世界 XY（Z 恒为 0；接杆 / 套筒 / 底座 / 压块 / 螺丝都绕它）</param>
+/// <param name="BottomZ">零件底面高度（mm，台面为 0）</param>
+/// <param name="TopZ">零件顶面高度；接杆取有效支撑高度（= 底面 + L − 1）</param>
+/// <param name="Center">参考中心：镜架 = 光学中心；其余 = 轴线底点</param>
+/// <param name="Yaw">镜架朝向（没装光学件时用零件自己的 yaw）</param>
+/// <param name="Pitch">镜架俯仰</param>
+/// <param name="Roll">镜架滚转</param>
+/// <param name="FaceBase">镜架是否面朝基准姿态</param>
+/// <param name="Slide">接杆插入深度（mm）</param>
+/// <param name="SlideMin">接杆最小插入深度</param>
+/// <param name="SlideMax">接杆最大插入深度</param>
+/// <param name="OpticId">装在镜架里的光学件 id</param>
+/// <param name="OnPost">镜架是否已经装在接杆上（决定里面的光学件是否参与追迹）</param>
+public sealed record ResolvedPart(
+    string Id, PartKind Kind, string ModelKey, string? ParentId,
+    Vector3 Axis, double BottomZ, double TopZ, Vector3 Center,
+    double Yaw, double Pitch, double Roll, bool FaceBase,
+    double Slide, double SlideMin, double SlideMax,
+    string? OpticId, bool OnPost);
+
+/// <summary>一个光学件解析后的状态。</summary>
+/// <param name="Id">元件 id</param>
+/// <param name="Mounted">是否已经装进镜架</param>
+/// <param name="Traced">是否参与光路追迹（装进镜架且镜架装在接杆上）</param>
+/// <param name="Pos">世界位置（装进镜架时由镜架决定）</param>
+/// <param name="MountPartId">所在镜架 id</param>
+public sealed record ResolvedOptic(
+    string Id, bool Mounted, bool Traced, Vector3 Pos,
+    double Yaw, double Pitch, double Roll, bool FaceBase, string? MountPartId);
+
+/// <summary>整个场景解析后的结果。</summary>
+public sealed class ResolvedScene
+{
+    public required IReadOnlyDictionary<string, ResolvedPart> Parts { get; init; }
+    public required IReadOnlyDictionary<string, ResolvedOptic> Optics { get; init; }
+
+    /// <summary>只含「已装到接杆上」的光学件、且位姿已解析的场景——追迹 / 图案 / 成像都跑在它上面。</summary>
+    public required Scene TraceScene { get; init; }
+
+    public ResolvedPart? Part(string id) => Parts.TryGetValue(id, out var p) ? p : null;
+    public ResolvedOptic? Optic(string id) => Optics.TryGetValue(id, out var o) ? o : null;
+}
+
+/// <summary>
+/// 装配解析器：把「零件树 + 光学件」换算成世界位姿。
+/// <para>
+/// 竖直方向完全由装配链决定：底座放在桌面（z = 0）→ 接杆支架坐在底座顶面（或直接坐在桌面）→
+/// 接杆插在支架里、插入深度 <c>slide</c> 可调 → 镜架底面坐在接杆顶端 → 光学件中心在镜架几何中心。
+/// 水平方向：子零件跟随父零件的轴线，只有根零件的桌面坐标有意义；
+/// 光学件中心 = 轴线 − W × 镜架的凸耳偏移（<see cref="MountSpecs.LugOffset"/>）。
+/// </para>
+/// <para>
+/// 解析会<strong>回写</strong>已装进镜架的光学件的 <see cref="OpticalElement.Pos"/>（与旧的高度装配一致：
+/// 位置是派生量），单独摆在桌面上的光学件不动。
+/// </para>
+/// </summary>
+public static class AssemblyResolver
+{
+    /// <summary>底座顶面高度（mm）：BE1 取圆盘厚度，位移台取官方模型高度。</summary>
+    public static double BaseHeight(string modelKey) => modelKey switch
+    {
+        "DT12XY" => OfficialModels.Has("DT12XY") ? OfficialModels.Get("DT12XY")!.Bbox[5] : 16d,
+        "RP005" => OfficialModels.Has("RP005") ? OfficialModels.Get("RP005")!.Bbox[5] : 24d,
+        _ => PartCatalog.Be1H,
+    };
+
+    /// <summary>接杆支架高度（mm）。</summary>
+    public static double HolderHeight(string modelKey)
+    {
+        foreach (var kv in PartCatalog.PostHolders)
+            if (string.Equals(kv.Value.Key, modelKey, StringComparison.Ordinal)) return kv.Value.Height;
+        return 50d;
+    }
+
+    /// <summary>接杆总长 L（mm，含顶端螺柱）；官方模型缺失时按目录长度 + 4.95 兜底。</summary>
+    public static double PostLength(string modelKey)
+    {
+        var info = OfficialModels.Get(modelKey);
+        if (info is not null) return info.Bbox[5] - info.Bbox[2];
+        var wire = modelKey + "/M";
+        return (PartCatalog.Posts.TryGetValue(wire, out var h) ? h : 100d) + 4.95;
+    }
+
+    /// <summary>接杆在支架内的可调插入深度范围（mm），口径同网站 stackLimits。</summary>
+    public static (double Min, double Max) SlideRange(double holderHeight, double postLength)
+    {
+        double e = postLength - 1d;
+        double min = Math.Max(0d, holderHeight + HeightAssembly.HolderTopClear - e);
+        double max = Math.Max(min, holderHeight - PartCatalog.PostMinEngage);
+        return (min, max);
+    }
+
+    /// <summary>解析整个场景。</summary>
+    public static ResolvedScene Resolve(Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+
+        var parts = new Dictionary<string, ResolvedPart>(StringComparer.Ordinal);
+        foreach (var part in scene.Parts)
+            ResolvePart(scene, part, parts, 0);
+
+        var optics = new Dictionary<string, ResolvedOptic>(StringComparer.Ordinal);
+        var traceScene = new Scene();
+
+        foreach (var el in scene.Elements)
+        {
+            var mount = el.MountPartId is null ? null : scene.FindPart(el.MountPartId);
+            ResolvedPart? mountState = mount is not null && parts.TryGetValue(mount.Id, out var m) ? m : null;
+
+            bool mounted = mountState is not null;
+            bool traced = mounted && mountState!.OnPost;
+            Vector3 pos = mounted ? mountState!.Center : el.Pos;
+
+            if (mounted) el.Pos = pos;   // 位置是派生量：回写，保证追迹 / 界面 / 存档看到同一个值
+
+            optics[el.Id] = new ResolvedOptic(
+                el.Id, mounted, traced, pos, el.Yaw, el.Pitch, el.Roll, el.FaceBase,
+                mounted ? mount!.Id : null);
+
+            if (traced)
+            {
+                var clone = el.Clone();
+                clone.Pos = pos;
+                traceScene.Elements.Add(clone);
+            }
+        }
+
+        return new ResolvedScene
+        {
+            Parts = parts,
+            Optics = optics,
+            TraceScene = traceScene,
+        };
+    }
+
+    private static ResolvedPart ResolvePart(Scene scene, Part part,
+        Dictionary<string, ResolvedPart> done, int depth)
+    {
+        if (done.TryGetValue(part.Id, out var cached)) return cached;
+        if (depth > 32)
+        {
+            // 装配树成环（正常操作不会发生）：当成根零件处理，避免死循环。
+            var looped = LoosePart(scene, part);
+            done[part.Id] = looped;
+            return looped;
+        }
+
+        Part? parent = part.ParentId is null ? null : scene.FindPart(part.ParentId);
+        ResolvedPart? parentState = parent is null ? null : ResolvePart(scene, parent, done, depth + 1);
+
+        var resolved = parentState is null
+            ? LoosePart(scene, part)
+            : Attach(scene, part, parent!, parentState);
+
+        done[part.Id] = resolved;
+        return resolved;
+    }
+
+    /// <summary>单独摆在桌面上的零件。</summary>
+    private static ResolvedPart LoosePart(Scene scene, Part part)
+    {
+        var axis = new Vector3(part.Pos.X, part.Pos.Y, 0f);
+
+        switch (part.Kind)
+        {
+            case PartKind.Base:
+            {
+                double h = BaseHeight(part.ModelKey);
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, h, axis, 0, 0, 0, true, 0, 0, 0, null, false);
+            }
+
+            case PartKind.Holder:
+            {
+                double h = HolderHeight(part.ModelKey);
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, h, axis, 0, 0, 0, true, 0, 0, 0, null, false);
+            }
+
+            case PartKind.Post:
+            {
+                double length = PostLength(part.ModelKey);
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, length - 1d, axis, 0, 0, 0, true,
+                    0d, 0d, 0d, null, false);
+            }
+
+            case PartKind.Mount:
+            {
+                var optic = scene.OpticIn(part.Id);
+                var spec = MountSpecs.TryGet(part.ModelKey, out var s)
+                    ? s
+                    : new MountSpec(part.ModelKey, part.ModelKey, "lmr", null, 0, [], false);
+                double yaw = optic is null ? part.GetDouble("yaw", 0d) : optic.Yaw;
+                double pitch = optic?.Pitch ?? 0d;
+                double roll = optic?.Roll ?? 0d;
+                bool faceBase = optic?.FaceBase ?? true;
+
+                double bottom = MountSpecs.BottomOffset(spec, optic);
+                double lug = MountSpecs.LugOffset(spec, optic);
+                var probe = ElementBasis.Of(Vector3.Zero, yaw, pitch, roll, faceBase);
+                var center = new Vector3(
+                    axis.X - probe.W.X * (float)lug,
+                    axis.Y - probe.W.Y * (float)lug,
+                    (float)-bottom);
+
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, center.Z, center,
+                    yaw, pitch, roll, faceBase, 0, 0, 0, optic?.Id, false);
+            }
+
+            case PartKind.Clamp:
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, 8d, axis, part.GetDouble("angle", ForkClamp.DefaultForkAngle), 0, 0, true,
+                    0, 0, 0, null, false);
+
+            default: // Screw
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, 12d, axis, 0, 0, 0, true, 0, 0, 0, null, false);
+        }
+    }
+
+    /// <summary>挂在父零件上的零件。</summary>
+    private static ResolvedPart Attach(Scene scene, Part part, Part parent, ResolvedPart parentState)
+    {
+        var axis = parentState.Axis;
+
+        switch (part.Kind)
+        {
+            case PartKind.Holder:
+            {
+                double h = HolderHeight(part.ModelKey);
+                double bottom = parentState.TopZ;
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, bottom, bottom + h, new Vector3(axis.X, axis.Y, (float)bottom),
+                    0, 0, 0, true, 0, 0, 0, null, false);
+            }
+
+            case PartKind.Post:
+            {
+                double holderHeight = parentState.TopZ - parentState.BottomZ;
+                double length = PostLength(part.ModelKey);
+                var (min, max) = SlideRange(holderHeight, length);
+                double slide = part.Params.Contains("slide") && double.IsFinite(part.GetDouble("slide"))
+                    ? part.GetDouble("slide")
+                    : (min + max) * 0.5d;
+                slide = Math.Clamp(slide, min, max);
+                part.Params.Set("slide", slide);
+
+                double bottom = parentState.BottomZ + slide;
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, bottom, bottom + length - 1d, new Vector3(axis.X, axis.Y, (float)bottom),
+                    0, 0, 0, true, slide, min, max, null, false);
+            }
+
+            case PartKind.Mount:
+            {
+                var optic = scene.OpticIn(part.Id);
+                var spec = MountSpecs.TryGet(part.ModelKey, out var s)
+                    ? s
+                    : new MountSpec(part.ModelKey, part.ModelKey, "lmr", null, 0, [], false);
+
+                double yaw = optic is null ? part.GetDouble("yaw", 0d) : optic.Yaw;
+                double pitch = optic?.Pitch ?? 0d;
+                double roll = optic?.Roll ?? 0d;
+                bool faceBase = optic?.FaceBase ?? true;
+
+                double bottom = MountSpecs.BottomOffset(spec, optic);
+                double lug = MountSpecs.LugOffset(spec, optic);
+                var probe = ElementBasis.Of(Vector3.Zero, yaw, pitch, roll, faceBase);
+                double postTop = parentState.TopZ;
+                var center = new Vector3(
+                    axis.X - probe.W.X * (float)lug,
+                    axis.Y - probe.W.Y * (float)lug,
+                    (float)(postTop - bottom));
+
+                bool onPost = parent.Kind == PartKind.Post;
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, postTop, center.Z, center,
+                    yaw, pitch, roll, faceBase, 0, 0, 0, optic?.Id, onPost);
+            }
+
+            case PartKind.Clamp:
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, 8d, axis, part.GetDouble("angle", ForkClamp.DefaultForkAngle), 0, 0, true,
+                    0, 0, 0, null, false);
+
+            default: // Screw
+                return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+                    axis, 0d, 12d, axis, 0, 0, 0, true, 0, 0, 0, null, false);
+        }
+    }
+
+    // ── 拖放装配：找最近的兼容目标 ────────────────────────────────────────────
+
+    /// <summary>拖动零件时，松手位置附近最合适的装配目标；没有则返回 null。</summary>
+    /// <param name="scene">场景</param>
+    /// <param name="resolved">解析结果（用目标零件的轴线 / 中心算距离）</param>
+    /// <param name="draggedId">正在拖的零件 id</param>
+    /// <param name="dropWorld">松手处的世界坐标（取 XY）</param>
+    /// <param name="threshold">多远以内算「拖到它身上」（mm）</param>
+    public static string? FindAttachTargetForPart(Scene scene, ResolvedScene resolved,
+        string draggedId, Vector3 dropWorld, double threshold = 45d)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var child = scene.FindPart(draggedId);
+        if (child is null) return null;
+        var allowed = AssemblyRules.AllowedParents(child.Kind);
+        if (allowed.Count == 0) return null;
+
+        string? best = null;
+        double bestDistance = double.PositiveInfinity;
+        foreach (var candidate in scene.Parts)
+        {
+            if (Array.IndexOf(allowed.ToArray(), candidate.Kind) < 0) continue;
+            if (!candidate.Visible) continue;
+            if (!AssemblyRules.CanAttach(scene, child, candidate, out _)) continue;
+            var state = resolved.Part(candidate.Id);
+            if (state is null) continue;
+
+            double dx = state.Axis.X - dropWorld.X, dy = state.Axis.Y - dropWorld.Y;
+            double distance = Math.Sqrt(dx * dx + dy * dy);
+            if (distance > threshold) continue;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = candidate.Id;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>拖动光学件时，松手位置附近最合适的镜架；没有则返回 null。</summary>
+    public static string? FindMountTargetForOptic(Scene scene, ResolvedScene resolved,
+        string elementId, Vector3 dropWorld, double threshold = 45d)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var element = scene.FindById(elementId);
+        if (element is null) return null;
+
+        string? best = null;
+        double bestDistance = double.PositiveInfinity;
+        foreach (var mount in scene.Parts)
+        {
+            if (mount.Kind != PartKind.Mount || !mount.Visible) continue;
+            if (!AssemblyRules.CanMountOptic(scene, mount, element, out _)) continue;
+            var state = resolved.Part(mount.Id);
+            if (state is null) continue;
+
+            double dx = state.Center.X - dropWorld.X, dy = state.Center.Y - dropWorld.Y;
+            double distance = Math.Sqrt(dx * dx + dy * dy);
+            if (distance > threshold) continue;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = mount.Id;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// 把零件从装配体上拆下来并留在原地：脱离父零件，桌面坐标回填为它当前的轴线位置。
+    /// </summary>
+    public static void DetachPart(Scene scene, ResolvedScene resolved, string partId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var part = scene.FindPart(partId);
+        if (part is null || part.ParentId is null) return;
+        var state = resolved.Part(partId);
+        if (state is not null) part.Pos = new Vector3(state.Axis.X, state.Axis.Y, 0f);
+        AssemblyRules.Detach(part);
+    }
+
+    /// <summary>把光学件从镜架里取出来并留在原地。</summary>
+    public static void UnmountOptic(Scene scene, ResolvedScene resolved, string elementId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var element = scene.FindById(elementId);
+        if (element is null || element.MountPartId is null) return;
+        var state = resolved.Optic(elementId);
+        if (state is not null) element.Pos = state.Pos;
+        AssemblyRules.UnmountOptic(element);
+    }
+
+    /// <summary>装配体的根零件 id（沿着父链一直往上找）；零件自己就是根时返回自己。</summary>
+    public static string RootOf(Scene scene, string partId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        var current = scene.FindPart(partId);
+        int guard = 0;
+        while (current?.ParentId is not null && guard++ < 64)
+        {
+            var parent = scene.FindPart(current.ParentId);
+            if (parent is null) break;
+            current = parent;
+        }
+        return current?.Id ?? partId;
+    }
+
+    // ── 高度调整（接杆在支架里滑动） ────────────────────────────────────────
+
+    /// <summary>接杆的「插入深度 → 光学件高度」换算所需的中间量。</summary>
+    private readonly record struct HeightLink(
+        Part Post, string MountId, string OpticId, double HolderBottom, double Support, double Bottom,
+        double SlideMin, double SlideMax);
+
+    private static List<HeightLink> CollectHeightLinks(Scene scene, ResolvedScene resolved)
+    {
+        var links = new List<HeightLink>();
+        foreach (var post in scene.Parts)
+        {
+            if (post.Kind != PartKind.Post || post.ParentId is null) continue;
+            var postState = resolved.Part(post.Id);
+            if (postState is null) continue;
+
+            var mount = scene.ChildrenOf(post.Id).FirstOrDefault(p => p.Kind == PartKind.Mount);
+            if (mount is null) continue;
+            var mountState = resolved.Part(mount.Id);
+            if (mountState?.OpticId is null) continue;
+            if (!MountSpecs.TryGet(mount.ModelKey, out var spec)) continue;
+
+            var optic = scene.FindById(mountState.OpticId);
+            double bottom = MountSpecs.BottomOffset(spec, optic);
+            double support = postState.TopZ - postState.BottomZ;      // E = L − 1
+            double holderBottom = postState.BottomZ - postState.Slide;
+
+            links.Add(new HeightLink(post, mount.Id, mountState.OpticId,
+                holderBottom, support, bottom,
+                postState.SlideMin, postState.SlideMax));
+        }
+        return links;
+    }
+
+    private static double HeightFromSlide(HeightLink link, double slide) =>
+        link.HolderBottom + slide + link.Support - link.Bottom;
+
+    /// <summary>
+    /// 把所有「接杆 + 镜架 + 光学件」装配体对齐到同一条光轴高度（预设与旧存档用，口径同网站 alignHeights）：
+    /// 目标高度取「请求高度」与各装配体可调下界的最大者；全部超出时退到可调上界。
+    /// 返回最终光轴高度。
+    /// </summary>
+    public static double AlignAxis(Scene scene, double requestedZ)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        var resolved = Resolve(scene);
+        var links = CollectHeightLinks(scene, resolved);
+        if (links.Count == 0) return requestedZ;
+
+        double lo = requestedZ, hi = double.PositiveInfinity;
+        foreach (var link in links)
+        {
+            lo = Math.Max(lo, HeightFromSlide(link, link.SlideMin));
+            hi = Math.Min(hi, HeightFromSlide(link, link.SlideMax));
+        }
+        double target = lo <= hi ? lo : (double.IsFinite(hi) ? hi : requestedZ);
+
+        foreach (var link in links)
+        {
+            double slide = Math.Clamp(target + link.Bottom - link.Support - link.HolderBottom,
+                link.SlideMin, link.SlideMax);
+            link.Post.Params.Set("slide", slide);
+        }
+        return target;
+    }
+
+    /// <summary>已装到接杆上的光学件的可调高度范围（mm）；没装到接杆上时返回 null。</summary>
+    public static (double Min, double Max)? OpticHeightRange(Scene scene, ResolvedScene resolved, string elementId)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        var link = CollectHeightLinks(scene, resolved)
+            .FirstOrDefault(l => string.Equals(l.OpticId, elementId, StringComparison.Ordinal));
+        if (link.Post is null) return null;
+        return (HeightFromSlide(link, link.SlideMin), HeightFromSlide(link, link.SlideMax));
+    }
+
+    /// <summary>把已装到接杆上的光学件调到指定高度（改接杆插入深度，超出可调范围时钳制）；返回实际高度。</summary>
+    public static double SetOpticHeight(Scene scene, ResolvedScene resolved, string elementId, double targetZ)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var element = scene.FindById(elementId);
+        if (element?.MountPartId is null) return element?.Pos.Z ?? targetZ;
+
+        var mount = scene.FindPart(element.MountPartId);
+        var post = mount?.ParentId is null ? null : scene.FindPart(mount.ParentId);
+        if (post is null || post.Kind != PartKind.Post) return element.Pos.Z;
+
+        var link = CollectHeightLinks(scene, resolved)
+            .FirstOrDefault(l => string.Equals(l.Post.Id, post.Id, StringComparison.Ordinal));
+        if (link.Post is null) return element.Pos.Z;
+
+        double slide = Math.Clamp(targetZ + link.Bottom - link.Support - link.HolderBottom,
+            link.SlideMin, link.SlideMax);
+        link.Post.Params.Set("slide", slide);
+        return HeightFromSlide(link, slide);
+    }
+
+    /// <summary>接杆插入深度步进（PageUp / PageDown、浮动条用）；返回新的插入深度。</summary>
+    public static double StepPostSlide(Scene scene, ResolvedScene resolved, string postId, double delta)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+
+        var post = scene.FindPart(postId);
+        var state = resolved.Part(postId);
+        if (post is null || state is null) return 0d;
+
+        double current = post.Params.Contains("slide") ? post.GetDouble("slide") : state.Slide;
+        double next = Math.Clamp(Math.Floor((current + delta) * 100d + 0.5d) / 100d, state.SlideMin, state.SlideMax);
+        post.Params.Set("slide", next);
+        return next;
+    }
+}

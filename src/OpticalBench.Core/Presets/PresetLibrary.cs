@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Model;
 
 namespace OpticalBench.Core.Presets;

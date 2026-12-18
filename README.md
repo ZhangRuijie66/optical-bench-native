@@ -14,8 +14,12 @@
 - **光束渲染（默认）**：由光线束包络生成半透明锥台管（会聚处收成一点、分束/滤光后逐段变暗、白光色散自然分色）；「光线」可作为叠加层切换
 - **元件库**：激光 / 平行光 / 点光源 / 薄透镜（可加柱面）/ 平面镜 / 三棱镜 / 光阑 / 光屏 / 分束镜（板·立方）/ 偏振片 / 滤光片 / 二向色镜 / 荧光样品 / 挡光板 / 结构光栅
 - **物理**：逐条光线追迹（反射 / 折射 / 全反射 / 遮挡 / 分束）+ 强度链 + 线性偏振平行输运；高斯成像链读数；光屏取景窗
-- **真实装配**：接杆 + PH 接杆支架 + BE1/M 底座转接件 + CF125C/M 叉式压块（含独立螺丝）；**接杆在支架内滑动调高度**；换接杆/支架/底座/元件尺寸自动联动高度；预设与旧存档自动对齐共同光轴
-- **压块交互**：点螺丝 → 旋转上升淡出（卸下）；点压块 → 「固定」→ 转到最近 25 mm 孔位并拧入；固定后拖动 XY 自动重新对齐孔位
+- **自由装配**：光学件与结构件都是独立实体，零件库按类别分开（光学元件 / 镜架·安装座 / 支撑结构 / 紧固件），**每个零件单独摆放**——单击放到桌面空位，或从库里拖到桌面指定位置
+- **装配链**：底座 → 接杆支架（套筒）→ 接杆 → 镜架 → 光学件；压块挂在套筒或底座上，螺丝挂在压块上。**把零件拖到兼容的零件上就装上去**（拖动时目标高亮），不要求顺序；属性面板另有等价的「装到 / 装进」下拉 + 按钮（键盘可达）
+- **追迹口径**：光学件**装进镜架、且镜架装到接杆上之后**才参与光路追迹；没装的光学件平躺在桌面上、只画不追迹
+- **调整**：接杆在支架内滑动调高度（属性面板 / PageUp·PageDown）；拖动装配体 = 整体移动；拆开用属性面板的「拆下」，Delete 删除（挂在它上面的零件留在原地）
+- **压块与螺丝**：螺丝是独立零件，拖到压块上后**点它拧入 / 拧出**（旋转升降动画）；已拧紧时移动装配体会自动重新对齐最近 25 mm 孔位
+- **旧模型兼容**：预设与旧存档（元件自带 mount/post/holder/stage 参数）载入时自动生成整套零件链，位姿与旧实现逐个一致；导出时回写旧结构件字段，网站版仍能读
 - **交互**：浮动控制条（六自由度步进，Shift 精调、长按连续）、拖拽（25 mm 吸附 / Shift 锁轴 / 台面边界钳制）、键盘微调、Esc 取消、Delete 删除
 - **视角**：抓着场景转（左键空白旋转 / 右键·中键平移 / 滚轮以光标为中心缩放）+ 等轴测/俯视/正视/侧视/适应按钮 + 双击适应 + Ctrl+方向键 15° 步进
 - **预设**：成像 / 望远 / 色散 / 偏振 / 显微（宽场荧光）；**存档/读档**与网站 JSON 互通
@@ -49,10 +53,11 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 OpticalBench.slnx
 ├─ src/
 │  ├─ OpticalBench.Core/            纯 CPU，无 UI 依赖（net10.0）
-│  │  ├─ Model/                     元件模型、参数包、参数 schema、位姿基向量
+│  │  ├─ Model/                     元件模型、零件（Part）、参数包、参数 schema、位姿基向量
 │  │  ├─ Tracing/                   几何光线追迹引擎（队列 + 分束 + 强度链 + 偏振）
-│  │  ├─ Geometry/                  元件与结构件网格、场景几何构建
-│  │  ├─ Catalog/                   Thorlabs 型号库、BOM、官方模型加载器
+│  │  ├─ Assembly/                  装配规则、装配解析器、压块/螺丝状态机、旧模型转换
+│  │  ├─ Geometry/                  元件网格、零件网格、场景几何构建
+│  │  ├─ Catalog/                   Thorlabs 型号库、零件库与分类、镜架装夹规格、官方模型加载器
 │  │  ├─ Patterns/                  荧光样品图案与结构光栅贴图
 │  │  ├─ Presets/                   5 个预设（presets.json + PresetLibrary）
 │  │  ├─ Serialization/             存档 JSON 读写（与网站兼容）
@@ -89,9 +94,17 @@ var trace = RayTracer.Trace(scene, new TraceOptions { MaxSegments = 48, Patterns
 // trace.Rays / ScreenHits / Blocked / ElemHits / RayIntensities
 
 // 几何 → 渲染
+var resolved = AssemblyResolver.Resolve(scene);           // 零件树 → 世界位姿 + 追迹子场景
+var trace = RayTracer.Trace(resolved.TraceScene, ...);     // 只有装到接杆上的光学件
 var render = SceneGeometry.Build(scene, new GeometryOptions {
-    SelectedId = id, IsDark = isDark, HitSides = trace.ElemHits });
+    Resolved = resolved, SelectedId = id, IsDark = isDark, HitSides = trace.ElemHits });
 SceneGeometry.AppendRays(render, trace.Rays);
+
+// 自由装配
+var holder = PartLibrary.Create("PH100", scene);           // 零件库条目（分类见 PartLibrary.Catalog）
+var post   = PartLibrary.Create("TR100", scene);
+AssemblyRules.Attach(post, holder);                        // 接杆插进套筒
+var target = AssemblyResolver.FindAttachTargetForPart(scene, resolved, post.Id, dropWorld);
 
 // 渲染
 host.SetScene(render, camera);                          // RendererHost（SwapChainPanel）
@@ -117,6 +130,9 @@ python tools\build_tokens.py --check
 
 物理引擎测试移植自网站 `tests/optics.test.mjs` 的编号 1–22（SIM 重构相关用例 23–24 等不在本次范围）。
 
+自由装配层另有 `AssemblyPartsTests`（旧模型转换前后位姿一致、装到接杆上才追迹、装配规则与占位、
+接杆滑动范围、压块/螺丝状态机、拖放目标搜索、存档往返），当前合计 120 项全通过。
+
 ---
 
 ## 与网站的关系
@@ -140,3 +156,6 @@ python tools\build_tokens.py --check
 - 等轴测机位下压块会挡住螺丝（官方模型几何固有），要点螺丝需切到俯视或 yaw≈135
 - 荧光样品改 `emWL` 后的颜色跟随与光源波长走同一条代码路径，但未单独做 UI 实测
 - 结构件在深色主题下比网站略亮（保留了边缘光以读出倒角/螺纹细节）
+- 拖动装配体移动的是根零件；要把其中某个零件单独拿出来，用属性面板的「拆下」（拖拽不做拆解，避免误拆）
+- 旧存档里 `mount = "none"` 的元件转换后变成「还没装上镜架」的光学件，按新口径不参与追迹，需要手动装到接杆上
+- 拖放装配与从零件库拖出放置依赖鼠标拖拽，自动化 UI 实测只覆盖了等价的属性面板路径（装到 / 装进 / 拧上）与单击放置
