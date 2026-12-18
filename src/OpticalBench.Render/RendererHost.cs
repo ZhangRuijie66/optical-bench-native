@@ -16,10 +16,30 @@ namespace OpticalBench.Render;
 /// 监听 Loaded / Unloaded / SizeChanged / CompositionScaleChanged、按 DPI 缩放缓冲区（像素尺寸 = DIP 尺寸 × CompositionScale）、
 /// 合并重绘请求（<see cref="Invalidate"/>）。渲染器与设备由调用方持有并在最后 Dispose。
 /// </para>
+/// <para>
+/// <b>设备丢失与重建契约</b>：驱动重置 / 休眠唤醒 / 切换显卡会让 D3D11 设备失效。
+/// 本宿主检测到后触发 <see cref="DeviceLost"/> 事件、释放交换链，并<strong>停止后续渲染</strong>
+/// （不再每帧抛异常），直到调用方重建。调用方应：
+/// <list type="number">
+/// <item><c>host.Dispose()</c>（解绑面板、释放交换链）</item>
+/// <item><c>renderer.Dispose()</c>（释放旧设备上的全部 GPU 资源）</item>
+/// <item><c>var renderer = new Renderer();</c></item>
+/// <item><c>var host = new RendererHost(renderer, panel);</c> 并重新订阅 <see cref="DeviceLost"/> / <see cref="RenderFailed"/></item>
+/// <item><c>host.IsDark = …;</c> 再 <c>host.SetScene(scene, camera);</c>（重建后必须重设主题与场景）</item>
+/// </list>
+/// 非设备丢失类的失败照旧走 <see cref="RenderFailed"/>，宿主继续工作。
+/// </para>
 /// <para>线程约定：所有成员需在 UI 线程调用（面板事件天然在 UI 线程）。</para>
 /// </summary>
 public sealed class RendererHost : IDisposable
 {
+    /// <summary>
+    /// 连续渲染失败多少次就按「设备丢失」处理。
+    /// 设备丢失不一定都报成标准 HRESULT（有些驱动只给一个笼统的失败码），
+    /// 连续失败同样说明这个设备已经不可用——与其每帧抛异常，不如让调用方重建。
+    /// </summary>
+    public const int DeviceLostFailureThreshold = 3;
+
     /// <summary>WinUI 3 / UWP 共用的 ISwapChainPanelNative（microsoft.ui.xaml.media.dxinterop.h）。</summary>
     [ComImport]
     [Guid("63aad0b8-7c24-40ff-85a8-640d944cc325")]
@@ -38,6 +58,8 @@ public sealed class RendererHost : IDisposable
     private bool _loaded;
     private bool _disposed;
     private bool _renderQueued;
+    private bool _deviceLost;
+    private int _consecutiveFailures;
     private int _pixelWidth;
     private int _pixelHeight;
     private float _dpiScaleX = 1f;
@@ -109,6 +131,15 @@ public sealed class RendererHost : IDisposable
     /// <summary>交换链创建、ResizeBuffers 或 Present 失败时触发（参数为可读错误信息）。设备丢失后调用方可重建 Renderer 与 Host。</summary>
     public event EventHandler<string>? RenderFailed;
 
+    /// <summary>
+    /// 设备丢失（DXGI_ERROR_DEVICE_REMOVED / HUNG / RESET，或 <c>GetDeviceRemovedReason</c> 判定为丢失）时触发一次。
+    /// 触发后本宿主不再渲染，调用方按类注释里的重建契约换一个新的 <see cref="Renderer"/> + <see cref="RendererHost"/>。
+    /// </summary>
+    public event EventHandler<string>? DeviceLost;
+
+    /// <summary>本宿主是否已经判定设备丢失（丢失后不再渲染，等待调用方重建）。</summary>
+    public bool IsDeviceLost => _deviceLost;
+
     /// <summary>一次性设置场景与相机并请求重绘。</summary>
     public void SetScene(RenderScene scene, CameraState? camera = null)
     {
@@ -121,7 +152,7 @@ public sealed class RendererHost : IDisposable
     /// <summary>合并重绘：投递到 UI 队列去重执行（同一帧多个失效请求只渲染一次）。</summary>
     public void Invalidate()
     {
-        if (_disposed || !_loaded) return;
+        if (_disposed || !_loaded || _deviceLost) return;
         if (_renderQueued) return;
         var panel = _panel;
         if (panel is null) return;
@@ -145,6 +176,7 @@ public sealed class RendererHost : IDisposable
     public void Render()
     {
         if (_disposed || !_loaded || _panel is null) return;
+        if (_deviceLost) return;   // 设备已丢失：等调用方重建，不再每帧抛异常
         var scene = _scene;
         var camera = _camera;
         if (scene is null || camera is null) return;
@@ -159,12 +191,43 @@ public sealed class RendererHost : IDisposable
             _renderer.RenderFrameCore(scene, camera, _pixelWidth, _pixelHeight, _dpiScaleX);
             var result = _renderer.PresentToSwapChain(_swapChain);
             if (result.Failure)
-                RenderFailed?.Invoke(this, $"Present 失败：0x{result.Code:X8} {result.Description}");
+            {
+                HandleFailure($"Present 失败：0x{result.Code:X8} {result.Description}", result.Code);
+                return;
+            }
+            _consecutiveFailures = 0;
         }
         catch (SharpGen.Runtime.SharpGenException ex)
         {
-            RenderFailed?.Invoke(this, $"渲染失败（可能设备丢失）：{ex.Message}");
+            HandleFailure($"渲染失败（可能设备丢失）：{ex.Message}", ex.HResult);
         }
+    }
+
+    /// <summary>
+    /// 渲染 / 交换链失败时先分清是不是设备丢失：
+    /// 设备丢失类 HRESULT，或<strong>连续 <see cref="DeviceLostFailureThreshold"/> 次失败</strong>
+    /// （设备丢失不一定都报成标准 HRESULT，连续失败同样说明这个设备已经不可用）
+    /// → 置位、释放交换链、触发一次 <see cref="DeviceLost"/>（之后不再渲染）；
+    /// 其它错误 → 照旧走 <see cref="RenderFailed"/>，宿主继续工作。
+    /// </summary>
+    private void HandleFailure(string message, int code = 0)
+    {
+        if (_disposed || _deviceLost) return;
+
+        _consecutiveFailures++;
+        bool lost = Renderer.IsDeviceLostCode(code) || _consecutiveFailures >= DeviceLostFailureThreshold;
+        if (!lost)
+        {
+            RenderFailed?.Invoke(this, message);
+            return;
+        }
+
+        _deviceLost = true;
+        _renderQueued = false;
+        ReleaseSwapChain();
+        DeviceLost?.Invoke(this, _consecutiveFailures >= DeviceLostFailureThreshold && !Renderer.IsDeviceLostCode(code)
+            ? $"{message}（连续 {DeviceLostFailureThreshold} 次失败，按设备丢失处理）"
+            : message);
     }
 
     /// <summary>把渲染器挂到面板：订阅 Loaded / Unloaded / SizeChanged / CompositionScaleChanged。</summary>
@@ -212,7 +275,7 @@ public sealed class RendererHost : IDisposable
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_disposed) return;
+        if (_disposed || _deviceLost) return;
         _loaded = true;
         Render();
     }
@@ -226,14 +289,14 @@ public sealed class RendererHost : IDisposable
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_disposed || !_loaded) return;
+        if (_disposed || !_loaded || _deviceLost) return;
         // 尺寸变化立即重建/调整交换链并重绘，避免出现空白画布
         Render();
     }
 
     private void OnCompositionScaleChanged(SwapChainPanel sender, object args)
     {
-        if (_disposed || !_loaded) return;
+        if (_disposed || !_loaded || _deviceLost) return;
         Render();
     }
 
@@ -268,7 +331,7 @@ public sealed class RendererHost : IDisposable
                 var hr = _swapChain.ResizeBuffers(2, (uint)width, (uint)height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
                 if (hr.Failure)
                 {
-                    RenderFailed?.Invoke(this, $"交换链 ResizeBuffers 失败：0x{hr.Code:X8} {hr.Description}");
+                    HandleFailure($"交换链 ResizeBuffers 失败：0x{hr.Code:X8} {hr.Description}", hr.Code);
                     return false;
                 }
                 _pixelWidth = width;
@@ -281,7 +344,7 @@ public sealed class RendererHost : IDisposable
         }
         catch (Exception ex) when (ex is SharpGen.Runtime.SharpGenException or COMException or InvalidOperationException)
         {
-            RenderFailed?.Invoke(this, $"交换链设置失败：{ex.Message}");
+            HandleFailure($"交换链设置失败：{ex.Message}", ex.HResult);
             return false;
         }
         return _swapChain is not null;

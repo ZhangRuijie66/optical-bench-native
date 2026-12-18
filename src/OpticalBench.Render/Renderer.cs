@@ -217,6 +217,12 @@ public sealed class Renderer : IDisposable
     /// <summary>已解析（非 MSAA）的当前帧纹理（BGRA8 UNORM，sRGB 已编码）。</summary>
     internal ID3D11Texture2D ResolvedTexture => _resolvedTex!;
 
+    /// <summary>这个 HRESULT 是不是「设备丢失」类错误（设备被移除 / 挂起 / 驱动重置）。</summary>
+    public static bool IsDeviceLostCode(int code) =>
+        code == unchecked((int)0x887A0005) ||   // DXGI_ERROR_DEVICE_REMOVED
+        code == unchecked((int)0x887A0006) ||   // DXGI_ERROR_DEVICE_HUNG
+        code == unchecked((int)0x887A0007);     // DXGI_ERROR_DEVICE_RESET
+
     // ============================================================================================
     // 构造 / 销毁
     // ============================================================================================
