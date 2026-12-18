@@ -827,7 +827,8 @@ public sealed partial class MainPage : Page
             MarkDirty();
             ResetCamera();
             Refresh(true);
-            _statusExtra = $"已载入预设（{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件）";
+            // 计数由 UpdateStatus() 固定拼一次，这里不再重复（P0-3 的预设路径，实机已验证）。
+            _statusExtra = "已载入预设";
             UpdateStatus();
             foreach (var child in PresetHost.Children)
                 if (child is Button b && b.Tag is string tag)
