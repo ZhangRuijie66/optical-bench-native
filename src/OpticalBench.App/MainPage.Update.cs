@@ -275,6 +275,9 @@ public sealed partial class MainPage
             return $"启动更新器失败：{ex.Message}";
         }
 
+        // 主动退出：后面的 Exit() 会触发 MainWindow.Closing，不能让未保存确认框把更新拦住。
+        // 更新包已下载并校验，退出是预期行为；未保存的场景改动不是「丢失」而是跟随更新重启前的正常关闭。
+        App.SuppressClosePrompt = true;
         Application.Current.Exit();
         return null;
     }

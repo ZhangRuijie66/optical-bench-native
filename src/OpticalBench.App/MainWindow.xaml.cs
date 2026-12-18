@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
     /// <summary>失焦即自动保存（有当前项目且场景有改动时）；失败只由 MainPage 在状态栏提示。</summary>
     private void OnActivated(object? sender, WindowActivatedEventArgs e)
     {
+        if (App.SuppressClosePrompt) return;   // 主动更新退出过程中不做任何自动保存
         if (e.WindowActivationState == WindowActivationState.Deactivated && Page.HasCurrentProject)
             Page.AutoSaveOnLostFocus();
     }
@@ -45,7 +46,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnAppWindowClosing(object? sender, AppWindowClosingEventArgs args)
     {
-        if (_closeAllowed || !Page.IsDirty) return;
+        if (App.SuppressClosePrompt || _closeAllowed || !Page.IsDirty) return;
         args.Cancel = true;
         _ = ConfirmCloseAsync();
     }
@@ -54,19 +55,33 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var dialog = new ContentDialog
+            while (true)
             {
-                Title = "未保存的修改",
-                Content = "当前项目有未保存的修改。",
-                PrimaryButtonText = "保存",
-                SecondaryButtonText = "不保存",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = Page.DialogXamlRoot,
-            };
-            var result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.None) return;                 // 取消
-            if (result == ContentDialogResult.Primary && !await Page.TrySaveAsync()) return;  // 保存失败 → 不关
+                var dialog = new ContentDialog
+                {
+                    Title = "未保存的修改",
+                    Content = "当前项目有未保存的修改。",
+                    PrimaryButtonText = "保存",
+                    SecondaryButtonText = "不保存",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = Page.DialogXamlRoot,
+                };
+                var result = await dialog.ShowAsync();
+                if (result == ContentDialogResult.None) return;       // 取消：保持窗口
+                if (result == ContentDialogResult.Secondary) break;   // 不保存：明确放弃修改
+                if (await Page.TrySaveAsync()) break;                 // 保存成功
+
+                // 保存失败：提示并重新让用户选择，绝不静默丢数据。
+                var failed = new ContentDialog
+                {
+                    Title = "保存失败",
+                    Content = "保存没有成功，当前修改还在。请重试保存，或选择「不保存」放弃修改。",
+                    CloseButtonText = "返回",
+                    XamlRoot = Page.DialogXamlRoot,
+                };
+                await failed.ShowAsync();
+            }
             _closeAllowed = true;
             Close();   // Microsoft.UI.Xaml.Window.Close()：确认后的第二次 Closing 由 _closeAllowed 放行
         }
