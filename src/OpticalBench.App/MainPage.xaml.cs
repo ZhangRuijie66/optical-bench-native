@@ -52,6 +52,14 @@ public sealed partial class MainPage : Page
     private string _statusExtra = "";
     private bool _ready;
 
+    // 存档脏标记。签名是兜底：任何改场景的操作（含漏标的入口）在关窗 / 失焦时都会被发现。
+    private bool _dirty;
+    private string _cleanSignature = "";
+
+    // 指针拖动时的合并刷新：一帧内多次移动只跑一次 Refresh(false)。
+    private bool _refreshQueued;
+    private bool _rebuildingRenderer;
+
     // 顶栏显示开关（光束默认开、光线默认关）
     private bool _showInc = true;
     private bool _showEm = true;
@@ -90,7 +98,8 @@ public sealed partial class MainPage : Page
 
         _renderer = new Renderer();
         _host = new RendererHost(_renderer, Viewport);
-        _host.RenderFailed += (_, msg) => StatusTip.Text = msg;
+        _host.RenderFailed += OnRenderFailed;
+        _host.DeviceLost += OnDeviceLost;
 
         App.CurrentApp.ThemeChanged += (_, _) => ApplyTheme();
 
@@ -346,7 +355,7 @@ public sealed partial class MainPage : Page
         if (candidate != _attachCandidateId)
         {
             _attachCandidateId = candidate;
-            Refresh(false);
+            RequestRefresh();
         }
         if (candidate is not null && _scene.FindPart(candidate) is { } target)
             DragGhostText.Text = $"{item?.Label ?? _pendingLibraryKey} → 装到 {target.Name} 上";
@@ -388,7 +397,7 @@ public sealed partial class MainPage : Page
     {
         if (_attachCandidateId is null) return;
         _attachCandidateId = null;
-        Refresh(false);
+        RequestRefresh();
     }
 
     /// <summary>视口内的一点 → 桌面（z=0 平面）上的世界坐标；视口外 / 投影失败时返回 false。</summary>
@@ -493,6 +502,7 @@ public sealed partial class MainPage : Page
                 _dragIsPart = false;
                 _attachCandidateId = null;
             }
+            MarkDirty();
             Refresh(true);
         }
         catch (Exception ex)
@@ -592,6 +602,39 @@ public sealed partial class MainPage : Page
 
     private void ApplyToolButtons()
     {
+        // P0-2：ObToolButton / ObViewButton 的 Setter 引用 BridgeTypedTokens() 运行时注入的
+        // token（ObHeightControl / ObPadSNudge / ObCornerMedium / ObBorderAll / ObHeightRow / ObPadXXS），
+        // XAML 编译期的 StaticResource 找不到这些键、Setter 被静默丢弃；代码里按 App.Current.Resources
+        // 直接查活动字典才拿得到真值（预设按钮就是这么做的）。这里显式设成本地值，本地值优先于样式。
+        double height = (double)App.Current.Resources["ObHeightControl"];
+        double fontSize = (double)App.Current.Resources["ObFontSizeBase300"];
+        var padding = (Thickness)App.Current.Resources["ObPadSNudge"];
+        var corner = (CornerRadius)App.Current.Resources["ObCornerMedium"];
+        var border = (Thickness)App.Current.Resources["ObBorderAll"];
+        var stroke = (Brush)App.Current.Resources["ObNeutralStroke1"];
+        foreach (var b in new[] { PortalButton, SaveButton, LoadButton, ClearButton })
+        {
+            b.Height = height;
+            b.FontSize = fontSize;
+            b.Padding = padding;
+            b.CornerRadius = corner;
+            b.BorderThickness = border;
+            b.BorderBrush = stroke;
+            b.VerticalAlignment = VerticalAlignment.Center;
+        }
+        // ObViewButton 同病：只有 Width=48 与 FontSize（来自 Tokens.g.xaml）生效。
+        double viewHeight = (double)App.Current.Resources["ObHeightRow"];
+        var viewPadding = (Thickness)App.Current.Resources["ObPadXXS"];
+        foreach (var child in ViewButtons.Children)
+            if (child is Button vb)
+            {
+                vb.Height = viewHeight;
+                vb.Padding = viewPadding;
+                vb.CornerRadius = corner;
+                vb.BorderThickness = border;
+            }
+        // ObToolToggle 无此问题：MinWidth=0 / VerticalAlignment 是字面量，FontSize 来自编译期 token。
+
         SaveButton.Foreground = TBrush("ObNeutralForeground1");
         LoadButton.Foreground = TBrush("ObNeutralForeground1");
         ClearButton.Foreground = TBrush("ObBrandForeground1");
@@ -633,6 +676,121 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void OnRenderFailed(object? sender, string message) => StatusTip.Text = message;
+
+    /// <summary>
+    /// 设备丢失：按 RendererHost 契约重建。用 DispatcherQueue 投递到下一轮，绝不在回调里同步
+    /// Dispose / 重入渲染；重建后重新订阅两个事件、重设 IsDark 与场景（P0-7）。
+    /// </summary>
+    private void OnDeviceLost(object? sender, string message)
+    {
+        if (_rebuildingRenderer) return;
+        _rebuildingRenderer = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (_host is { } old)
+                {
+                    old.DeviceLost -= OnDeviceLost;
+                    old.RenderFailed -= OnRenderFailed;
+                    old.Dispose();
+                }
+                _renderer.Dispose();
+                _renderer = new Renderer();
+                _host = new RendererHost(_renderer, Viewport);
+                _host.RenderFailed += OnRenderFailed;
+                _host.DeviceLost += OnDeviceLost;
+                _host.IsDark = App.CurrentApp.IsDark;
+                if (_renderScene is not null) _host.SetScene(_renderScene, _camera);
+                StatusTip.Text = "显卡设备已重置，已重建渲染器";
+            }
+            catch (Exception ex)
+            {
+                StatusTip.Text = $"重建渲染器失败：{ex.Message}";
+                App.CrashLog("RendererRebuild", ex);
+            }
+            finally { _rebuildingRenderer = false; }
+        });
+    }
+
+    // ── 存档脏标记 / 保存 ────────────────────────────────────────────────────
+
+    internal bool IsDirty => _dirty || !string.Equals(_cleanSignature, SceneJson.Save(_scene), StringComparison.Ordinal);
+    internal bool HasCurrentProject => _currentProjectId is not null;
+    internal Microsoft.UI.Xaml.XamlRoot DialogXamlRoot => RootGrid.XamlRoot;
+
+    private void MarkDirty() => _dirty = true;
+
+    private void MarkClean()
+    {
+        _dirty = false;
+        _cleanSignature = SceneJson.Save(_scene);
+    }
+
+    /// <summary>窗口失焦时自动保存：失败只在状态栏提示，不弹窗、不阻塞。</summary>
+    internal void AutoSaveOnLostFocus()
+    {
+        if (!IsDirty || _currentProjectId is null) return;
+        try
+        {
+            var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
+            _currentProjectName = info.Name;
+            UpdateProjectTitle();
+            MarkClean();
+            _statusExtra = $"已自动保存（{info.ModifiedText}）";
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"自动保存失败：{ex.Message}";
+        }
+        UpdateStatus();
+    }
+
+    /// <summary>顶栏保存 / 关窗确认里的「保存」：成功返回 true。</summary>
+    internal async Task<bool> TrySaveAsync()
+    {
+        if (_currentProjectId is null)
+        {
+            string? name = await PromptProjectName("保存为新项目", "未命名项目");
+            if (name is null) return false;
+            try
+            {
+                var created = _projectStore.Create(name, _scene);
+                _currentProjectId = created.Id;
+                _currentProjectName = created.Name;
+                UpdateProjectTitle();
+                MarkClean();
+                _statusExtra = $"已保存为新项目「{name}」";
+            }
+            catch (Exception ex)
+            {
+                _statusExtra = $"保存失败：{ex.Message}";
+                UpdateStatus();
+                return false;
+            }
+            UpdateStatus();
+            return true;
+        }
+
+        try
+        {
+            var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
+            _currentProjectName = info.Name;
+            UpdateProjectTitle();
+            MarkClean();
+            _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"保存失败：{ex.Message}";
+            UpdateStatus();
+            return false;
+        }
+        UpdateStatus();
+        return true;
+    }
+
     // ── 场景操作 ────────────────────────────────────────────────────────────
 
     private void LoadPreset(string id)
@@ -649,6 +807,7 @@ public sealed partial class MainPage : Page
             _currentPresetId = id;
             _selectedId = null;
             _attachCandidateId = null;
+            MarkDirty();
             ResetCamera();
             Refresh(true);
             _statusExtra = $"已载入预设（{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件）";
@@ -766,8 +925,17 @@ public sealed partial class MainPage : Page
     {
         if (_scene.FindPart(id) is not null)
         {
-            _scene.RemovePart(id);
-            _statusExtra = "已删除零件（挂在它上面的零件留在原地）";
+            var part = _scene.FindPart(id)!;
+            bool isMount = part.Kind == PartKind.Mount;
+            var mountedOptics = _scene.Elements
+                .Where(e => string.Equals(e.MountPartId, id, StringComparison.Ordinal))
+                .ToArray();
+            // 用解析结果先回填子零件 / 光学件坐标再删，才是真正的「留在原地」（P0-3）。
+            var resolved = _resolved ?? AssemblyResolver.Resolve(_scene);
+            if (!AssemblyResolver.RemovePart(_scene, resolved, id)) return;
+            _statusExtra = isMount && mountedOptics.Length > 0
+                ? $"已删除镜架；里面的 {string.Join("、", mountedOptics.Select(o => o.Name))} 已取出并留在原位（未装镜架，不再追迹）"
+                : "已删除零件（挂在它上面的零件留在原地）";
         }
         else if (_scene.Remove(id))
         {
@@ -775,6 +943,7 @@ public sealed partial class MainPage : Page
         }
         else return;
 
+        MarkDirty();
         if (_selectedId == id) _selectedId = null;
         _attachCandidateId = null;
         Refresh(true);
@@ -787,6 +956,7 @@ public sealed partial class MainPage : Page
         else if (_scene.FindPart(id) is { } part) part.Visible = !part.Visible;
         else return;
 
+        MarkDirty();
         if (_selectedId == id) _selectedId = null;
         Refresh(true);
         _statusExtra = "已切换显示";
@@ -807,9 +977,23 @@ public sealed partial class MainPage : Page
 
     // ── 刷新管线 ────────────────────────────────────────────────────────────
 
+    /// <summary>指针拖动 / 动画的合并刷新：一帧内多次请求只跑一次 Refresh(false)。</summary>
+    private void RequestRefresh()
+    {
+        if (_refreshQueued) return;
+        _refreshQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_refreshQueued) return;   // 已被同步的全量刷新吃掉
+            _refreshQueued = false;
+            Refresh(false);
+        });
+    }
+
     private void Refresh(bool full)
     {
         if (!_ready) return;
+        if (full) _refreshQueued = false;   // 同步全量刷新后不必再跑排队的增量刷新
         try
         {
             // 已拧紧的螺丝先对齐到最近孔位（装配 / 读档 / 换型号之后都要重新对孔）。
@@ -877,7 +1061,13 @@ public sealed partial class MainPage : Page
             foreach (var r in _trace.Rays)
                 seg += Math.Max(0, r.Points.Length - 1);
         string mode = _showBeams && _showRays ? "光束+光线" : _showBeams ? "光束" : _showRays ? "光线" : "无";
-        StatusText.Text = $"显示：{mode} · {rays} 条光线 · {seg} 段 · 追迹 {_traceMs:0.0}ms";
+        bool truncated = _trace is { Truncated: true };
+        string warning = truncated
+            ? $" · ⚠ 结果被截断，已丢弃 {_trace!.DroppedPaths} 条路径"
+            : "";
+        StatusText.Text = $"显示：{mode} · {rays} 条光线 · {seg} 段 · 追迹 {_traceMs:0.0}ms{warning}";
+        // 警示色取现有品牌红 token，不硬编码颜色（P0-4 统一后它也是强调色）。
+        StatusText.Foreground = (Brush)App.Current.Resources[truncated ? "ObBrandForeground1" : "ObNeutralForeground3"];
 
         int untraced = _resolved?.Optics.Values.Count(o => !o.Traced) ?? 0;
         string pending = untraced > 0 ? $" · {untraced} 个还没装到接杆上（不追迹）" : "";
@@ -1025,7 +1215,8 @@ public sealed partial class MainPage : Page
                 double ang = Math.Atan2(hitP.Value.Y - state.Axis.Y, hitP.Value.X - state.Axis.X) * 180.0 / Math.PI;
                 clamp.Params.Set("angle", ang);   // 压块长臂跟着指针绕轴线转
                 _statusExtra = $"压块转角 {ang:0}°（松开后可把螺丝沿槽拖到孔位再拧入）";
-                Refresh(false);
+                MarkDirty();
+                RequestRefresh();
                 break;
             }
 
@@ -1051,7 +1242,8 @@ public sealed partial class MainPage : Page
                 double r = Math.Clamp(Math.Sqrt(rx * rx + ry * ry), ForkClamp.SlotRange.Min, ForkClamp.SlotRange.Max);
                 screw.Params.Set("screwR", r);
                 _statusExtra = $"螺丝沿槽滑到 r = {r:0.0} mm";
-                Refresh(false);
+                MarkDirty();
+                RequestRefresh();
                 break;
             }
 
@@ -1101,7 +1293,8 @@ public sealed partial class MainPage : Page
 
                 RealignFixedClamps();
                 UpdateAttachCandidate(new Vector3((float)nx, (float)ny, 0f));
-                Refresh(false);
+                MarkDirty();
+                RequestRefresh();
                 break;
             }
             case DragMode.Orbit:
@@ -1187,6 +1380,7 @@ public sealed partial class MainPage : Page
         if (_mode == DragMode.Entity && _pressMoved)
         {
             if (_attachCandidateId is not null) TryAttach();
+            MarkDirty();
             _attachCandidateId = null;
             Refresh(true);
             if (string.IsNullOrEmpty(_statusExtra)) _statusExtra = "已移动";
@@ -1219,6 +1413,7 @@ public sealed partial class MainPage : Page
             {
                 double v = PartAdjustments.Nudge(wheelPart, wheelDef, delta > 0 ? 1 : -1);
                 _statusExtra = DescribeAdjust(wheelPart, wheelDef, v);
+                MarkDirty();
                 Refresh(true);
                 e.Handled = true;
                 return;
@@ -1331,6 +1526,7 @@ public sealed partial class MainPage : Page
     /// </summary>
     private void Step(string id, string key, double sign, bool fine = false)
     {
+        MarkDirty();
         double d = sign * (fine ? 0.1d : 1d);
         var el = _scene.FindById(id);
         var part = _scene.FindPart(id);
@@ -1484,6 +1680,7 @@ public sealed partial class MainPage : Page
         _selectedId = null;
         _attachCandidateId = null;
         _currentPresetId = null;
+        MarkDirty();
         Refresh(true);
         _statusExtra = "已清空";
         UpdateStatus();

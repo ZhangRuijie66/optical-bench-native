@@ -12,6 +12,81 @@
                 <ResourceDictionary Source="Themes/Tokens.g.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!--
+                P0-4：原来 App.xaml 没有任何 AccentFillColor* 覆盖，对话框主按钮 / 复选框 / 滑块 /
+                选中文本都走系统强调蓝（#4CC2FF / #0067C0），与品牌红 #94070A 并存。
+                这里把 WinUI 的强调色资源统一到品牌色（浅色 #94070A、深色 #E86D60，
+                取值与 Tokens.g.xaml 的 ObColorBrandForeground1 两套主题一致）。
+                影响面：ContentDialog 主按钮、CheckBox 勾选块、ComboBox/ListBox 选中行、
+                滑块与进度条、密码框揭示按钮、文本选中背景、RadioButton / ToggleSwitch 等
+                所有默认"{ThemeResource Accent…}"控件，实机需全量走查。
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <Color x:Key="AccentColor">#94070A</Color>
+                    <Color x:Key="AccentColorLight1">#B5181B</Color>
+                    <Color x:Key="AccentColorLight2">#D74144</Color>
+                    <Color x:Key="AccentColorLight3">#F47B78</Color>
+                    <Color x:Key="AccentColorDark1">#780509</Color>
+                    <Color x:Key="AccentColorDark2">#5C0407</Color>
+                    <Color x:Key="AccentColorDark3">#3F0205</Color>
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#A81A1D" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B83032" />
+                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#E6D6D6" />
+                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#A81A1D" />
+                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#B83032" />
+                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#E0C8C8" />
+                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <Color x:Key="AccentColor">#E86D60</Color>
+                    <Color x:Key="AccentColorLight1">#F48072</Color>
+                    <Color x:Key="AccentColorLight2">#F9A79C</Color>
+                    <Color x:Key="AccentColorLight3">#FCCFC8</Color>
+                    <Color x:Key="AccentColorDark1">#C44F44</Color>
+                    <Color x:Key="AccentColorDark2">#9A3730</Color>
+                    <Color x:Key="AccentColorDark3">#6E221D</Color>
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#E86D60" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#D05B50" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B8473D" />
+                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5A3A38" />
+                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#E86D60" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#E86D60" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#F48072" />
+                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#F9A79C" />
+                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#7A4A46" />
+                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#E86D60" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#242424" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#242424" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <Color x:Key="AccentColor">#94070A</Color>
+                    <Color x:Key="AccentColorLight1">#B5181B</Color>
+                    <Color x:Key="AccentColorLight2">#D74144</Color>
+                    <Color x:Key="AccentColorLight3">#F47B78</Color>
+                    <Color x:Key="AccentColorDark1">#780509</Color>
+                    <Color x:Key="AccentColorDark2">#5C0407</Color>
+                    <Color x:Key="AccentColorDark3">#3F0205</Color>
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#A81A1D" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B83032" />
+                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#E6D6D6" />
+                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#A81A1D" />
+                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#B83032" />
+                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#E0C8C8" />
+                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#94070A" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!-- 字体不是颜色/字号/间距 token，按设计规范 §4 显式声明 -->
             <FontFamily x:Key="ObNumericFont">Bahnschrift</FontFamily>
             <FontFamily x:Key="ObMonoFont">Consolas</FontFamily>

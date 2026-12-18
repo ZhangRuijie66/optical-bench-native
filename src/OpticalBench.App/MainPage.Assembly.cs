@@ -20,6 +20,7 @@ public sealed partial class MainPage
     /// <summary>点螺丝：没拧进去就拧进去，拧进去了就拧出来。</summary>
     private void ToggleScrew(Part screw)
     {
+        MarkDirty();
         var clamp = screw.ParentId is null ? null : _scene.FindPart(screw.ParentId);
         if (clamp is null || clamp.Kind != PartKind.Clamp)
         {
@@ -51,7 +52,7 @@ public sealed partial class MainPage
         }
         _screwClock.Restart();
         if (!_screwTimer.IsEnabled) _screwTimer.Start();
-        Refresh(false);
+        RequestRefresh();
     }
 
     private void ScrewTimer_Tick(object? sender, object e)
@@ -75,7 +76,7 @@ public sealed partial class MainPage
         }
         // 动画结束后状态变了（螺丝拧入 / 拧出）：属性面板要跟着重建，否则按钮与文字停在旧状态。
         if (finished) Refresh(true);
-        else if (any) Refresh(false);
+        else if (any) RequestRefresh();
         if (_screwActive.Count == 0) _screwTimer?.Stop();
     }
 
@@ -102,7 +103,8 @@ public sealed partial class MainPage
         _attachCandidateId = null;
         if (_dragId is null) return;
 
-        var resolved = AssemblyResolver.Resolve(_scene);
+        // 复用本帧已有的解析结果，别在每个指针移动事件里再解析一次（P0-6）。
+        var resolved = _resolved ?? AssemblyResolver.Resolve(_scene);
         if (_dragIsPart)
         {
             _attachCandidateId = AssemblyResolver.FindAttachTargetForPart(_scene, resolved, _dragId, dropWorld);
@@ -122,6 +124,7 @@ public sealed partial class MainPage
     private void TryAttach()
     {
         if (_dragId is null || _attachCandidateId is null) return;
+        MarkDirty();
         var tracedBefore = TracedOpticIds();
 
         if (_dragIsPart)
@@ -174,6 +177,7 @@ public sealed partial class MainPage
     /// <summary>装配之后：新装到接杆上的光学件自动对齐到其余元件的共同光轴高度（同轴接杆）。</summary>
     private void SnapNewlyTraced(HashSet<string> tracedBefore)
     {
+        MarkDirty();
         var resolved = AssemblyResolver.Resolve(_scene);
         foreach (var optic in resolved.Optics.Values.Where(o => o.Traced && !tracedBefore.Contains(o.Id)).ToArray())
         {
@@ -194,6 +198,7 @@ public sealed partial class MainPage
     private void DetachSelected()
     {
         if (_selectedId is null || _resolved is null) return;
+        MarkDirty();
 
         if (_scene.FindPart(_selectedId) is { } part)
         {
@@ -260,6 +265,7 @@ public sealed partial class MainPage
             return;
         }
 
+        MarkDirty();
         _adjustPart = part;
         _adjustDef = def;
         _adjustSign = reverse ? -1 : 1;
@@ -278,7 +284,7 @@ public sealed partial class MainPage
 
         double v = PartAdjustments.Nudge(part, def, _adjustSign);
         _statusExtra = DescribeAdjust(part, def, v);
-        Refresh(false);
+        RequestRefresh();
     }
 
     private void AdjustTimer_Tick(object? sender, object e)
@@ -290,7 +296,8 @@ public sealed partial class MainPage
         double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, _adjustSign);
         _adjustNextAt = t + 0.06;   // 约 16 格 / 秒
         _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
-        Refresh(false);
+        MarkDirty();
+        RequestRefresh();
     }
 
     /// <summary>
@@ -313,14 +320,16 @@ public sealed partial class MainPage
             _adjustDragSteps++;
             double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, 1);
             _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
-            Refresh(false);
+            MarkDirty();
+            RequestRefresh();
         }
         while (_adjustDragSteps > want)
         {
             _adjustDragSteps--;
             double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, -1);
             _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
-            Refresh(false);
+            MarkDirty();
+            RequestRefresh();
         }
     }
 
@@ -357,6 +366,7 @@ public sealed partial class MainPage
     /// <summary>属性面板改了某个参数后：波长 → 颜色跟随；随后重画。</summary>
     private void AfterSpecChange(OpticalElement el, string key)
     {
+        MarkDirty();
         if (key is "wavelength" or "emWL") ColorFollow.Apply(el);
         Refresh(false);
         if (key is "wavelength" or "emWL")

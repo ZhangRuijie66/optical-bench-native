@@ -7,7 +7,8 @@ using OpticalBench.Core.Updates;
 namespace OpticalBench.App;
 
 /// <summary>
-/// 更新模块：从 GitHub Releases 查最新版 → 比较版本 → 下载 win-x64 的 zip → 退出后由 PowerShell 脚本解压覆盖并重启。
+/// 更新模块：从 GitHub Releases 查最新版 → 比较版本 → 下载 win-x64 的 zip → App 内校验 SHA-256
+/// → 复制自包含的单文件更新器到临时目录并启动 → 本进程退出，由更新器覆盖安装目录并重启。
 /// 入口：门户页的「检查更新」按钮；每次进门户还会静默查一次（有新版就把按钮改成「发现新版本 vX.Y.Z，点此更新」）。
 /// </summary>
 public sealed partial class MainPage
@@ -15,7 +16,9 @@ public sealed partial class MainPage
     private static readonly HttpClient UpdateHttp = CreateUpdateHttp();
 
     private ReleaseInfo? _latestRelease;
-    private bool _updateBusy;
+    // 检查与下载分用两个标志：否则「检查 → 弹窗 → 点下载并更新」会被检查阶段的 busy 自锁。
+    private bool _checking;
+    private bool _downloading;
 
     private static HttpClient CreateUpdateHttp()
     {
@@ -33,7 +36,7 @@ public sealed partial class MainPage
 
     private async void PortalUpdateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_updateBusy) return;
+        if (_checking || _downloading) return;
         if (_latestRelease is not null && GitHubReleases.IsNewer(_latestRelease, AppVersion.Current))
         {
             await PromptInstallUpdateAsync(_latestRelease);
@@ -45,7 +48,7 @@ public sealed partial class MainPage
     /// <summary>进门户时静默查一次：有新版就把按钮改成提示文案；离线 / 出错都不打扰。</summary>
     private async Task AutoCheckUpdateAsync()
     {
-        if (_updateBusy) return;
+        if (_checking || _downloading) return;
         try
         {
             var info = await FetchLatestAsync();
@@ -69,8 +72,8 @@ public sealed partial class MainPage
     /// <summary>检查更新：verbose=true 时用弹窗报告结果（已是最新 / 有新版本 / 失败）。</summary>
     private async Task CheckUpdateAsync(bool verbose)
     {
-        if (_updateBusy) return;
-        _updateBusy = true;
+        if (_checking || _downloading) return;
+        _checking = true;
         PortalUpdateButton.IsEnabled = false;
         if (verbose) PortalUpdateButton.Content = "正在检查更新…";
         try
@@ -103,8 +106,8 @@ public sealed partial class MainPage
         }
         finally
         {
-            _updateBusy = false;
-            PortalUpdateButton.IsEnabled = true;
+            _checking = false;
+            if (!_downloading) PortalUpdateButton.IsEnabled = true;
         }
     }
 
@@ -130,7 +133,7 @@ public sealed partial class MainPage
         if (asset is null)
         {
             await ShowUpdateMessageAsync($"发现新版本 v{info.Version}",
-                $"v{info.Version} 的发布里没有可下载的 Windows 更新包（*.zip）。\n\n{notes}");
+                $"这个发布里没有 Windows 更新包（含 win-x64 的 .zip）。\n\n{notes}");
             return;
         }
 
@@ -141,7 +144,7 @@ public sealed partial class MainPage
             {
                 Text = $"当前版本 v{AppVersion.Current} → 新版本 v{info.Version}\n" +
                        $"下载包：{asset.Name}（{asset.Size / 1048576.0:0.0} MB）\n\n{notes}\n\n" +
-                       "下载完成后程序会自动退出、替换文件并重新启动。",
+                       "下载完成后会先校验 SHA-256，再由更新器替换文件并重新启动。",
                 TextWrapping = TextWrapping.Wrap,
                 MaxHeight = 360,
             },
@@ -156,8 +159,8 @@ public sealed partial class MainPage
 
     private async Task DownloadAndApplyUpdateAsync(ReleaseInfo info, UpdateAsset asset)
     {
-        if (_updateBusy) return;
-        _updateBusy = true;
+        if (_downloading) return;
+        _downloading = true;
         PortalUpdateButton.IsEnabled = false;
         try
         {
@@ -190,11 +193,9 @@ public sealed partial class MainPage
                 }
             }
 
-            string? err = ApplyUpdateAndRestart(zip);
+            string? err = StartUpdaterAndExit(zip, asset.Digest);
             if (err is not null)
-            {
                 await ShowUpdateMessageAsync("自动更新不可用", err);
-            }
         }
         catch (Exception ex)
         {
@@ -202,61 +203,78 @@ public sealed partial class MainPage
         }
         finally
         {
-            _updateBusy = false;
+            _downloading = false;
             PortalUpdateButton.IsEnabled = true;
         }
     }
 
     /// <summary>
-    /// 启动外部脚本：等本进程退出 → 把 zip 解压覆盖到程序目录 → 重新启动 OpticalBench.App.exe；然后本进程退出。
-    /// 开发构建（bin\ 下）不自动覆盖，直接返回提示。成功返回 null。
+    /// 先在 App 内用 Core 的 fail-closed 校验核对更新包；再把发布包里与 App 同级的
+    /// 单文件更新器复制到临时目录（安装目录马上会被它覆盖，不能从原地运行），按契约启动后退出本进程。
+    /// 开发构建（bin\ 下）仅提示更新包位置，不自动覆盖。成功返回 null（进程即将退出）。
     /// </summary>
-    private static string? ApplyUpdateAndRestart(string zipPath)
+    private static string? StartUpdaterAndExit(string zipPath, string? digest)
     {
+        if (string.IsNullOrWhiteSpace(digest))
+            return "该发布没有提供校验值，无法保证完整性，请到发布页手动下载。";
+
+        if (!UpdateIntegrity.VerifyFile(zipPath, digest, out string verifyError))
+            return $"更新包校验失败，已停止更新：{verifyError}";
+
         string appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
         if (appDir.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase) ||
             appDir.EndsWith("\\bin", StringComparison.OrdinalIgnoreCase))
             return $"当前是开发构建（{appDir}），不自动覆盖。\n更新包已下载到：{zipPath}";
 
-        string script = Path.Combine(UpdateCacheDir, "apply-update.ps1");
-        string log = Path.Combine(UpdateCacheDir, "apply-update.log");
-        static string Q(string s) => s.Replace("'", "''");
-        string body = string.Join("\n", new[]
-        {
-            "$ErrorActionPreference = 'Stop'",
-            $"$log = '{Q(log)}'",
-            "try {",
-            "  \"start $(Get-Date -Format o) pid=$PID\" | Out-File -Encoding utf8 -Append -FilePath $log",
-            $"  $zip = '{Q(zipPath)}'",
-            $"  $dir = '{Q(appDir)}'",
-            $"  $waitPid = {Environment.ProcessId}",
-            "  try { Wait-Process -Id $waitPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
-            "  Start-Sleep -Milliseconds 800",
-            "  Add-Type -AssemblyName System.IO.Compression.FileSystem",
-            "  $z = [System.IO.Compression.ZipFile]::OpenRead($zip)",
-            "  try {",
-            "    foreach ($e in $z.Entries) {",
-            "      if ($e.FullName.EndsWith('/') -or $e.FullName.EndsWith('\\')) { continue }",
-            "      $dest = Join-Path $dir $e.FullName",
-            "      $parent = Split-Path -Parent $dest",
-            "      if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }",
-            "      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true)",
-            "    }",
-            "  } finally { $z.Dispose() }",
-            "  Start-Process -FilePath (Join-Path $dir 'OpticalBench.App.exe')",
-            "  \"done $(Get-Date -Format o)\" | Out-File -Encoding utf8 -Append -FilePath $log",
-            "} catch { \"ERR: $_\" | Out-File -Encoding utf8 -Append -FilePath $log }",
-        });
-        // powershell.exe（5.1）对无 BOM 的 UTF-8 会按 ANSI 解码 → 中文路径乱码；必须带 BOM。
-        File.WriteAllText(script, body, new System.Text.UTF8Encoding(true));
+        string? normalized = UpdateIntegrity.NormalizeDigest(digest);
+        if (normalized is null)
+            return $"校验值格式不对，已停止更新：{digest}";
 
-        Process.Start(new ProcessStartInfo
+        string sourceExe = Path.Combine(appDir, "OpticalBench.Updater.exe");
+        if (!File.Exists(sourceExe))
+            return $"找不到更新器：{sourceExe}。请到发布页手动下载安装。";
+
+        string tempExe = Path.Combine(Path.GetTempPath(), $"OpticalBench.Updater.{Guid.NewGuid():N}.exe");
+        string logPath = Path.Combine(UpdateCacheDir, "apply-update.log");
+        try
         {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"",
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        });
+            File.Copy(sourceExe, tempExe, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            return $"把更新器复制到临时目录失败：{ex.Message}";
+        }
+
+        UpdateLog.Append(logPath, $"App: 启动更新器 pid={Environment.ProcessId} zip={zipPath} target={appDir}");
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = tempExe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            psi.ArgumentList.Add("--zip");
+            psi.ArgumentList.Add(zipPath);
+            psi.ArgumentList.Add("--target");
+            psi.ArgumentList.Add(appDir);
+            psi.ArgumentList.Add("--digest");
+            psi.ArgumentList.Add(normalized);
+            psi.ArgumentList.Add("--restart");
+            psi.ArgumentList.Add(Path.Combine(appDir, "OpticalBench.App.exe"));
+            psi.ArgumentList.Add("--wait-pid");
+            psi.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("--log");
+            psi.ArgumentList.Add(logPath);
+            Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            UpdateLog.Append(logPath, $"App: 启动更新器失败：{ex}");
+            return $"启动更新器失败：{ex.Message}";
+        }
+
         Application.Current.Exit();
         return null;
     }

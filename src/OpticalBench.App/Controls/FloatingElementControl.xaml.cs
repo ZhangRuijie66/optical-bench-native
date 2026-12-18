@@ -99,6 +99,7 @@ public sealed partial class FloatingElementControl : UserControl
             double size = (double)App.Current.Resources["ObHudButtonSize"];
             var minus = MakeStepButton("−", size, "减小（Shift 精调 0.1，长按连续）");
             minus.Click += (_, _) => StepRequested?.Invoke(ElementId, key, -1, _shiftAtPress);
+            Grid.SetColumn(minus, 1);   // 否则与第 0 列的标签重叠（P0-1）
             row.Children.Add(minus);
 
             var valueText = new TextBlock

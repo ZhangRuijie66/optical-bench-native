@@ -185,6 +185,22 @@ public class ProjectStoreTests : IDisposable
         Assert.ThrowsAny<IOException>(() => _store.Open("nope"));
     }
 
+    [Fact]
+    public void OpenWithWarnings_ReturnsSceneWarnings()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "warn.json"),
+            "{\"elements\":[{\"type\":\"nope\"}],\"project\":{\"id\":\"warn\",\"name\":\"带告警\"}}");
+
+        var (info, scene, warnings) = _store.OpenWithWarnings("warn");
+        Assert.Equal("带告警", info.Name);
+        Assert.Empty(scene.Elements);
+        Assert.Single(warnings);   // 未知 type 被跳过，但告警不再丢失
+
+        var (_, sameScene) = _store.Open("warn");   // 老重载行为不变
+        Assert.Empty(sameScene.Elements);
+    }
+
     // ── P0：项目存档会丢 ────────────────────────────────────────────────────
 
     [Fact]
