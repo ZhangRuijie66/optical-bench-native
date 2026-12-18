@@ -56,6 +56,13 @@ public sealed partial class MainPage : Page
     private bool _dirty;
     private string _cleanSignature = "";
 
+    /// <summary>
+    /// 几何 memo 缓存（P0-6）：未变实体复用同一批网格数组，渲染层的 GPU 网格缓存才不会被全量失效。
+    /// 场景整体替换（新建 / 打开 / 导入 / 载入预设）时必须 <see cref="GeometryCache.Clear"/>。
+    /// 只在 UI 线程使用。
+    /// </summary>
+    private readonly GeometryCache _geometryCache = new();
+
     // 指针拖动时的合并刷新：一帧内多次移动只跑一次 Refresh(false)。
     private bool _refreshQueued;
     private bool _rebuildingRenderer;
@@ -716,7 +723,16 @@ public sealed partial class MainPage : Page
 
     // ── 存档脏标记 / 保存 ────────────────────────────────────────────────────
 
-    internal bool IsDirty => _dirty || !string.Equals(_cleanSignature, SceneJson.Save(_scene), StringComparison.Ordinal);
+    /// <summary>
+    /// 是否有未保存的修改：显式的 <see cref="MarkDirty"/> 优先；已经打开项目时再用「上次保存时的存档快照」
+    /// 兜底（防止有改动没走到 MarkDirty）。<para>
+    /// 没有当前项目时<strong>不做</strong>快照比对——否则门户页（空场景、从未保存过）会恒为「脏」，
+    /// 一关窗就误报「未保存的修改」。没有项目时只有载入预设之类的显式改动才算脏。
+    /// </para>
+    /// </summary>
+    internal bool IsDirty => _dirty ||
+        (_currentProjectId is not null &&
+         !string.Equals(_cleanSignature, SceneJson.Save(_scene), StringComparison.Ordinal));
     internal bool HasCurrentProject => _currentProjectId is not null;
     internal Microsoft.UI.Xaml.XamlRoot DialogXamlRoot => RootGrid.XamlRoot;
 
@@ -799,6 +815,7 @@ public sealed partial class MainPage : Page
         try
         {
             _scene = PresetLibrary.Load(id);
+            _geometryCache.Clear();   // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
             // 预设仍是旧模型定义：转换成零件装配体并对齐共同光轴（网站 loadPreset → alignHeights）。
             double requestedZ = _scene.Elements.Count > 0 ? _scene.Elements[0].Pos.Z : 100d;
             LegacyAssembly.Convert(_scene);
@@ -839,7 +856,7 @@ public sealed partial class MainPage : Page
             ShowBeams = false,
             ShowIncidentRays = _showInc,
             ShowEmissionRays = _showEm,
-        });
+        }, _geometryCache);
         var (center, radius) = SceneBounds(scene);
         _camera.Target = center;
         _camera.Distance = FitDistance(radius);
@@ -1027,7 +1044,7 @@ public sealed partial class MainPage : Page
                 ShowBeams = _showBeams,
                 Beams = _trace.Beams,
                 HitSides = hits,
-            });
+            }, _geometryCache);
             if (_showRays) SceneGeometry.AppendRays(_renderScene, _trace.Rays);
             _host?.SetScene(_renderScene, _camera);
 

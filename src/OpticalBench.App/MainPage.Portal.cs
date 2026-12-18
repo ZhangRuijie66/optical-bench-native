@@ -285,6 +285,7 @@ public sealed partial class MainPage
     {
         CoaxialGroup.ClearAllLinks(scene);   // 联动是本次会话的可选项：打开项目一律默认关（只动当前这一条）
         _scene = scene;
+        _geometryCache.Clear();              // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
         _currentProjectId = id;
         _currentProjectName = name;
         _selectedId = null;

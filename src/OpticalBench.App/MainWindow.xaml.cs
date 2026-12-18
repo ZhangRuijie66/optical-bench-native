@@ -38,16 +38,22 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _closeAllowed;
+    private bool _confirmingClose;
 
     /// <summary>
     /// 关窗：脏时先 Cancel，异步弹「保存 / 不保存 / 取消」后再显式 AppWindow.Close()。
     /// WinAppSDK 2.7.2 的 AppWindowClosingEventArgs 只有 Cancel、没有 GetDeferral，
     /// 因此用 _closeAllowed 标记让确认后的第二次 Closing 直接放行。
+    /// <para>
+    /// _confirmingClose 防重入：确认框开着时用户再点一次关闭，不能再起一个确认框
+    /// （WinUI 同时只允许一个 ContentDialog，第二个会抛异常）。
+    /// </para>
     /// </summary>
     private void OnAppWindowClosing(object? sender, AppWindowClosingEventArgs args)
     {
-        if (App.SuppressClosePrompt || _closeAllowed || !Page.IsDirty) return;
+        if (App.SuppressClosePrompt || _closeAllowed || _confirmingClose || !Page.IsDirty) return;
         args.Cancel = true;
+        _confirmingClose = true;
         _ = ConfirmCloseAsync();
     }
 
@@ -88,6 +94,10 @@ public sealed partial class MainWindow : Window
         catch
         {
             // 弹窗异常时保持窗口打开，不静默丢数据
+        }
+        finally
+        {
+            _confirmingClose = false;
         }
     }
 }
