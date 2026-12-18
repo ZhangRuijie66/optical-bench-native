@@ -127,6 +127,25 @@ public static class PartLibrary
         return part;
     }
 
+    /// <summary>
+    /// 从零件库新建零件，并把随附零件一起放进场景：
+    /// 叉式压块 CF125C 出厂自带松不脱螺丝（CF125C-SCREW）——新建时就直接挂在压块下面
+    /// （还没拧入：悬浮在槽口上方，点它拧入）。返回主零件；随附零件已加入 <see cref="Scene.Parts"/>，
+    /// 调用方只需把主零件加进场景。
+    /// </summary>
+    public static Part CreateWithAttachments(string key, Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        var part = Create(key, scene);
+        if (part.Kind == PartKind.Clamp)
+        {
+            var screw = Create("CF125C-SCREW", scene);
+            screw.ParentId = part.Id;
+            scene.AddPart(screw);
+        }
+        return part;
+    }
+
     private static IEnumerable<PartEntry> BuildEntries()
     {
         foreach (var key in MountKeys)

@@ -398,4 +398,28 @@ public class AdjustmentTests
         Assert.Contains(tube.Id + "#slide", tags3);
         Assert.Contains(tube.Id, tags3);
     }
+
+    [Fact]
+    public void ForkClamp_ComesWithCaptiveScrewAlreadyAttached()
+    {
+        var scene = new Scene();
+        var clamp = PartLibrary.CreateWithAttachments("CF125C", scene);
+        scene.AddPart(clamp);
+
+        var screw = Assert.Single(scene.ChildrenOf(clamp.Id));
+        Assert.Equal(PartKind.Screw, screw.Kind);
+        Assert.Equal("CF125C-SCREW", screw.ModelKey);
+        Assert.False(screw.GetBool("fixed", true), "随压块带来的螺丝还没拧入（悬浮在槽口上方）");
+        Assert.Equal(ForkClamp.DefaultScrewR, screw.GetDouble("screwR", -1), 6);
+
+        var resolved = AssemblyResolver.Resolve(scene);
+        Assert.NotNull(resolved.Part(screw.Id));
+        Assert.Equal(clamp.Id, resolved.Part(screw.Id)!.ParentId);
+
+        // 其它零件不带随附件
+        var other = new Scene();
+        var holder = PartLibrary.CreateWithAttachments("PH100", other);
+        other.AddPart(holder);
+        Assert.Empty(other.ChildrenOf(holder.Id));
+    }
 }

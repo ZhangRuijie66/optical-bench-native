@@ -241,6 +241,9 @@ public sealed partial class MainPage
     private Part? _adjustPart;
     private AdjustmentDef? _adjustDef;
     private int _adjustSign = 1;
+    private double _adjustStartY;
+    private int _adjustDragSteps;
+    private bool _adjustDragging;
     private readonly System.Diagnostics.Stopwatch _adjustClock = new();
     private double _adjustNextAt;
 
@@ -260,6 +263,9 @@ public sealed partial class MainPage
         _adjustPart = part;
         _adjustDef = def;
         _adjustSign = reverse ? -1 : 1;
+        _adjustStartY = _pressPoint.Y;
+        _adjustDragSteps = 0;
+        _adjustDragging = false;
         _adjustClock.Restart();
         _adjustNextAt = 0.4;
 
@@ -287,6 +293,37 @@ public sealed partial class MainPage
         Refresh(false);
     }
 
+    /// <summary>
+    /// 按住螺丝上下拖：每 5 px 一格（上 +、下 −），跟手；往回拖会退回去。开始拖时停掉「按住连发」。
+    /// </summary>
+    private void HandleAdjustDrag(Windows.Foundation.Point p)
+    {
+        if (_adjustPart is null || _adjustDef is null) return;
+        double dy = _adjustStartY - p.Y;          // 屏幕 y 向下 → 上为正
+        if (!_adjustDragging)
+        {
+            if (Math.Abs(dy) < 5) return;
+            _adjustDragging = true;
+            _adjustTimer?.Stop();                 // 拖动时不再自动连发
+        }
+
+        int want = (int)Math.Round(dy / 5.0);
+        while (_adjustDragSteps < want)
+        {
+            _adjustDragSteps++;
+            double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, 1);
+            _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
+            Refresh(false);
+        }
+        while (_adjustDragSteps > want)
+        {
+            _adjustDragSteps--;
+            double v = PartAdjustments.Nudge(_adjustPart, _adjustDef, -1);
+            _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
+            Refresh(false);
+        }
+    }
+
     /// <summary>松开：停掉连续拧，重建属性面板把数值刷新到位。</summary>
     private void StopAdjustHold()
     {
@@ -295,6 +332,7 @@ public sealed partial class MainPage
         bool had = _adjustPart is not null;
         _adjustPart = null;
         _adjustDef = null;
+        _adjustDragging = false;
         if (had) Refresh(true);
     }
 

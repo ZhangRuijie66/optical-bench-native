@@ -491,7 +491,7 @@ public sealed partial class MainPage
             }
             PropsHost.Children.Add(row);
         }
-        NoteLine("在 3D 里点螺丝也能拧：左键顺时针（＋）、右键或 Shift+左键逆时针（−），按住连续转；滚轮上滚加、下滚减");
+        NoteLine("在 3D 里点螺丝也能拧：左键顺时针（＋）、右键或 Shift+左键逆时针（−）；按住上下拖动可跟手拧（上＋下−），按住不动 0.4 秒连续转；滚轮上滚加、下滚减");
     }
 
     private Button SmallStepButton(string text, string name, Action onClick)

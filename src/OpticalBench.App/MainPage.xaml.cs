@@ -63,7 +63,7 @@ public sealed partial class MainPage : Page
     private bool _hudFrozen;
 
     // 指针交互
-    private enum DragMode { None, Entity, Orbit, Pan }
+    private enum DragMode { None, Entity, Orbit, Pan, Adjust, ClampRotate, ScrewSlide }
     private DragMode _mode;
     private string? _dragId;
     private bool _dragIsPart;
@@ -72,6 +72,7 @@ public sealed partial class MainPage : Page
     private string? _lockAxis;
     private bool _pressMoved;
     private bool _pressWasEmpty;
+    private bool _clampRotating;     // 正在拖动压块转动：此时不让「已拧紧的螺丝自动对孔」把角度拽回去
     private Windows.Foundation.Point _pressPoint;
     private Windows.Foundation.Point _orbitLast;
 
@@ -376,11 +377,14 @@ public sealed partial class MainPage : Page
             }
             else
             {
-                var part = PartLibrary.Create(item.Part!.Key, _scene);
+                // 压块自带松不脱螺丝（一起挂在压块下，尚未拧入）。
+                var part = PartLibrary.CreateWithAttachments(item.Part!.Key, _scene);
                 part.Pos = new Vector3(pos.X, pos.Y, 0f);
                 _scene.AddPart(part);
                 _selectedId = part.Id;
-                _statusExtra = $"已把 {part.Name} 放到桌面";
+                _statusExtra = part.Kind == PartKind.Clamp
+                    ? $"已把 {part.Name}（自带螺丝，尚未拧入）放到桌面"
+                    : $"已把 {part.Name} 放到桌面";
             }
             Refresh(true);
         }
@@ -690,7 +694,7 @@ public sealed partial class MainPage : Page
         try
         {
             // 已拧紧的螺丝先对齐到最近孔位（装配 / 读档 / 换型号之后都要重新对孔）。
-            RealignFixedClamps();
+            if (!_clampRotating) RealignFixedClamps();
 
             // 装配解析先行：零件树 → 世界位姿，并挑出「已装到接杆上」的光学件。
             _resolved = AssemblyResolver.Resolve(_scene);
@@ -812,23 +816,45 @@ public sealed partial class MainPage : Page
         var (hitId, role) = SplitPickTag(hit);
         if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable)
         {
-            _mode = DragMode.None;
+            // 按住不动 = 连续拧（0.4 秒后连发）；按住上下拖 = 跟手拧（上 +、下 −）。
+            _mode = DragMode.Adjust;
             Select(adjustable.Id);
             // Shift + 左键 = 逆时针（反向拧），和右键等价
             BeginAdjustHold(adjustable, role, reverse: IsModifierDown(VirtualKey.Shift));
-            Viewport.ReleasePointerCapture(e.Pointer);
             e.Handled = true;
             return;
         }
         hit = hitId ?? hit;
 
-        // 点螺丝：拧入 / 拧出（不进入拖拽态）
+        // 松不脱螺丝（挂在压块上）：单击 = 拧入 / 拧出（松开时没拖动才算单击）；
+        // 按住拖 = 沿压块的腰形槽径向滑动（不拖动整套装配体）。
         if (_scene.FindPart(hit) is { Kind: PartKind.Screw } screw)
         {
-            _mode = DragMode.None;
             Select(screw.Id);
+            if (screw.ParentId is not null && _scene.FindPart(screw.ParentId) is { Kind: PartKind.Clamp })
+            {
+                _mode = DragMode.ScrewSlide;
+                _dragId = screw.Id;
+                SetCursor(InputSystemCursorShape.SizeAll);
+                e.Handled = true;
+                return;
+            }
+            // 还没装到压块上：点一下给提示（照旧）
+            _mode = DragMode.None;
             ToggleScrew(screw);
             Viewport.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            return;
+        }
+
+        // 压块：拖动只让它绕装配体轴线转动，不移动整套装配体。
+        if (_scene.FindPart(hit) is { Kind: PartKind.Clamp } clampPart)
+        {
+            Select(clampPart.Id);
+            _mode = DragMode.ClampRotate;
+            _dragId = clampPart.Id;
+            _clampRotating = false;
+            SetCursor(InputSystemCursorShape.SizeAll);
             e.Handled = true;
             return;
         }
@@ -858,6 +884,53 @@ public sealed partial class MainPage : Page
 
         switch (_mode)
         {
+            case DragMode.Adjust:
+                HandleAdjustDrag(p);
+                break;
+
+            case DragMode.ClampRotate when _dragId is not null:
+            {
+                var clamp = _scene.FindPart(_dragId);
+                if (clamp is null) break;
+                var state = AssemblyResolver.Resolve(_scene).Part(clamp.Id);
+                if (state is null) break;
+                var hitP = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y,
+                    (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
+                if (hitP is null) break;
+                _clampRotating = true;
+                double ang = Math.Atan2(hitP.Value.Y - state.Axis.Y, hitP.Value.X - state.Axis.X) * 180.0 / Math.PI;
+                clamp.Params.Set("angle", ang);   // 压块长臂跟着指针绕轴线转
+                _statusExtra = $"压块转角 {ang:0}°（松开后可把螺丝沿槽拖到孔位再拧入）";
+                Refresh(false);
+                break;
+            }
+
+            case DragMode.ScrewSlide when _dragId is not null:
+            {
+                if (!_pressMoved) break;   // 还没拖动：保持「单击 = 拧入/拧出」的语义
+                var screw = _scene.FindPart(_dragId);
+                var clamp = screw?.ParentId is null ? null : _scene.FindPart(screw.ParentId);
+                if (screw is null || clamp is null) break;
+                if (screw.GetBool("fixed", false))
+                {
+                    _statusExtra = "螺丝已拧入：先单击它拧出，再沿压块腰形槽拖动";
+                    UpdateStatus();
+                    break;
+                }
+                var state = AssemblyResolver.Resolve(_scene).Part(clamp.Id);
+                if (state is null) break;
+                var hitP = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y,
+                    (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
+                if (hitP is null) break;
+                // 螺丝沿腰形槽滑动：只取「到轴线」的径向距离，钳在槽口可滑范围 [27.6, 57.5] mm。
+                double rx = hitP.Value.X - state.Axis.X, ry = hitP.Value.Y - state.Axis.Y;
+                double r = Math.Clamp(Math.Sqrt(rx * rx + ry * ry), ForkClamp.SlotRange.Min, ForkClamp.SlotRange.Max);
+                screw.Params.Set("screwR", r);
+                _statusExtra = $"螺丝沿槽滑到 r = {r:0.0} mm";
+                Refresh(false);
+                break;
+            }
+
             case DragMode.Entity when _dragId is not null:
             {
                 if (_planeStart is null) break;
@@ -928,6 +1001,47 @@ public sealed partial class MainPage : Page
         StopAdjustHold();
         if (_mode == DragMode.None) return;
         var p = e.GetCurrentPoint(Viewport).Position;
+
+        if (_mode == DragMode.ClampRotate)
+        {
+            // 压块转动结束：复位标志并全量刷新（若螺丝已拧紧，会按最近孔位重新对齐）。
+            _clampRotating = false;
+            bool moved = _pressMoved;
+            _mode = DragMode.None;
+            _dragId = null;
+            SetCursor(InputSystemCursorShape.Arrow);
+            Viewport.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            Refresh(true);
+            if (moved)
+            {
+                _statusExtra = "已转动压块";
+                UpdateStatus();
+            }
+            return;
+        }
+
+        if (_mode == DragMode.ScrewSlide)
+        {
+            // 没拖动 = 单击螺丝：拧入 / 拧出；拖动过 = 停在新槽位。
+            bool moved = _pressMoved;
+            string? screwId = _dragId;
+            _mode = DragMode.None;
+            _dragId = null;
+            SetCursor(InputSystemCursorShape.Arrow);
+            Viewport.ReleasePointerCapture(e.Pointer);
+            e.Handled = true;
+            if (!moved && screwId is not null && _scene.FindPart(screwId) is { } sc)
+            {
+                Select(sc.Id);
+                ToggleScrew(sc);
+            }
+            else
+            {
+                Refresh(true);
+            }
+            return;
+        }
 
         if (_mode == DragMode.Entity && _pressMoved)
         {
