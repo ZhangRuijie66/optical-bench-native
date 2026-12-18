@@ -3,6 +3,8 @@
 3D 光具座仿真：在虚拟光学平台上摆放元件、实时光线追迹、查看理想成像。
 本工程是现有网站 `D:\光学\optical-bench` 的 **WinUI 3 (C#) 原生重写**，只覆盖主平台（不含 SIM 重构面板与结构光演示平台）。
 
+- GitHub 仓库：<https://github.com/ZhangRuijie66/optical-bench-native>
+
 - 界面遵循 [Fluent 2](docs/设计规范.md) 设计规范 + 北大红品牌色，浅/深主题跟随系统
 - 结构件使用 **Thorlabs 官方 STEP 模型**（与网站 `assets/thorlabs/` 同源，47 个模型）
 - 存档 JSON 与网站**双向兼容**（旧存档可直接读入）
@@ -60,6 +62,14 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 > 本机 .NET SDK 10 装在 `%USERPROFILE%\.dotnet`（系统 PATH 里的 `dotnet` 只有运行时）。
 > Windows App SDK 自包含已写在 `OpticalBench.App.csproj`（仅 Release）——不能作为命令行全局属性传，
 > 否则会被引用的类库 `OpticalBench.Render` 继承而报错。
+
+---
+
+## 更新模块
+
+- 门户页有「检查更新」按钮（每次进门户也会静默查一次 GitHub Releases 的 latest；有新版时按钮就变成「发现新版本 vX.Y.Z，点此更新」）。
+- 比较语义化版本（`OpticalBench.Core.Updates.AppVersion.Current` 对 release 的 `tag_name`）；新版本弹更新说明，点「下载并更新」→ 下载 `OpticalBench-win-x64-*.zip` 到 `%LOCALAPPDATA%\OpticalBench\updates` → 程序退出，由 PowerShell 脚本解压覆盖程序目录并重新启动（开发构建 `bin\` 下不自动覆盖，只把包下载下来并给出路径）。
+- 发版：改 `AppVersion.Current`（与 csproj 的 `<Version>`）→ 提交推送 → `pwsh tools\release.ps1 -Version 1.0.0 -Notes "…"`（跑 publish -Zip、打 tag `v1.0.0`、`gh release create` 上传 `OpticalBench-win-x64-v1.0.0.zip`）。
 
 ---
 

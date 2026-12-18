@@ -8,6 +8,7 @@ using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Projects;
 using OpticalBench.Core.Serialization;
+using OpticalBench.Core.Updates;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 
@@ -30,6 +31,7 @@ public sealed partial class MainPage
     {
         RefreshPortalList();
         PortalOverlay.Visibility = Visibility.Visible;
+        _ = AutoCheckUpdateAsync();   // 静默查一次更新（有新版就把「检查更新」按钮改成提示）
     }
 
     private void RefreshPortalList()
@@ -46,7 +48,7 @@ public sealed partial class MainPage
             return;
         }
 
-        PortalFooter.Text = $"项目目录：{_projectStore.RootDirectory}　·　共 {projects.Count} 个项目";
+        PortalFooter.Text = $"项目目录：{_projectStore.RootDirectory}　·　共 {projects.Count} 个项目　·　版本 v{AppVersion.Current}";
 
         if (projects.Count == 0)
         {

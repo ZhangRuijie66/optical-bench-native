@@ -302,6 +302,9 @@
                         Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
                 <Button x:Name="PortalRefreshButton" Content="刷新" Click="PortalRefreshButton_Click"
                         Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
+                <Button x:Name="PortalUpdateButton" Content="检查更新" Click="PortalUpdateButton_Click"
+                        ToolTipService.ToolTip="从 GitHub Releases 查最新版本并下载安装（当前 v1.0.0）"
+                        Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
             </StackPanel>
 
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">

@@ -22,3 +22,5 @@ _tl_tmp/
 # 验收截图等产物
 artifacts/
 
+
+dist/
