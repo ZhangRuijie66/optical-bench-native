@@ -64,15 +64,22 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal"
                             Spacing="{StaticResource ObSpacingXS}" VerticalAlignment="Center"
                             Margin="{StaticResource ObPadMNudge}">
-                    <Button x:Name="SaveButton" Content="存档" Style="{StaticResource ObToolButton}"
-                            ToolTipService.ToolTip="导出方案 JSON（Ctrl+S）" Click="SaveButton_Click"
+                    <Button x:Name="PortalButton" Content="门户" Style="{StaticResource ObToolButton}"
+                            ToolTipService.ToolTip="返回项目门户（先自动保存当前项目）" Click="PortalButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
-                    <Button x:Name="LoadButton" Content="读档" Style="{StaticResource ObToolButton}"
-                            ToolTipService.ToolTip="导入方案 JSON（Ctrl+O）" Click="LoadButton_Click"
+                    <Button x:Name="SaveButton" Content="保存" Style="{StaticResource ObToolButton}"
+                            ToolTipService.ToolTip="保存到当前项目（Ctrl+S）" Click="SaveButton_Click"
+                            PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
+                    <Button x:Name="LoadButton" Content="导入…" Style="{StaticResource ObToolButton}"
+                            ToolTipService.ToolTip="把存档 JSON 导入为新项目（Ctrl+O）" Click="LoadButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
                     <Button x:Name="ClearButton" Content="清空" Style="{StaticResource ObToolButton}"
                             ToolTipService.ToolTip="危险操作：清空所有元件" Click="ClearButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
+                    <TextBlock x:Name="ProjectNameText" VerticalAlignment="Center" Margin="10,0,0,0"
+                               FontSize="{ThemeResource ObFontSizeBase200}" MaxWidth="260"
+                               Foreground="{ThemeResource ObNeutralForeground2}"
+                               TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="{StaticResource ObSpacingXS}"
@@ -267,6 +274,43 @@
                            Foreground="{ThemeResource ObNeutralForeground3}" />
             </Grid>
         </Border>
+
+        <!-- ── 项目入口门户：启动首页（新建 / 打开 / 管理项目），从顶栏「门户」返回 ────── -->
+        <Grid x:Name="PortalOverlay" Grid.RowSpan="3" Canvas.ZIndex="5"
+              Background="{ThemeResource ObNeutralBackground1}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" Margin="72,52,72,0" Spacing="8">
+                <TextBlock Text="光学平台 · 项目管理" FontSize="36"
+                           FontWeight="{StaticResource ObWeightSemibold}"
+                           Foreground="{ThemeResource ObNeutralForeground1}" />
+                <TextBlock Text="新建一个项目，或从下面的列表接着上次的光路继续。项目都保存在本机。"
+                           FontSize="16" TextWrapping="Wrap"
+                           Foreground="{ThemeResource ObNeutralForeground3}" />
+            </StackPanel>
+
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" Margin="72,28,72,20">
+                <Button x:Name="PortalNewButton" Content="＋ 新建项目" Click="PortalNewButton_Click"
+                        Background="{ThemeResource ObBrandBackground}" Foreground="{ThemeResource ObScreenWhite}"
+                        Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
+                <Button x:Name="PortalImportButton" Content="打开项目文件…" Click="PortalImportButton_Click"
+                        Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
+                <Button x:Name="PortalRefreshButton" Content="刷新" Click="PortalRefreshButton_Click"
+                        Padding="20,8" CornerRadius="{StaticResource ObCornerMedium}" FontSize="15" />
+            </StackPanel>
+
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="PortalList" Margin="72,0,72,24" Spacing="12" />
+            </ScrollViewer>
+
+            <TextBlock x:Name="PortalFooter" Grid.Row="3" Margin="72,0,72,24" FontSize="12"
+                       Foreground="{ThemeResource ObNeutralForeground3}" TextWrapping="Wrap" />
+        </Grid>
 
         <!-- 从零件库拖出来时跟着指针的标签（不拦截指针） -->
         <Canvas x:Name="GhostCanvas" Grid.RowSpan="3" IsHitTestVisible="False" Canvas.ZIndex="10">

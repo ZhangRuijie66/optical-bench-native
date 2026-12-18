@@ -16,4 +16,11 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             presenter.Maximize();
     }
+
+    /// <summary>标题栏 / 任务栏显示「项目名 — 光学平台 · 光路仿真」（无项目时用默认标题）。</summary>
+    public void SetProjectTitle(string title)
+    {
+        AppTitleBar.Title = title;
+        AppWindow.Title = title;
+    }
 }

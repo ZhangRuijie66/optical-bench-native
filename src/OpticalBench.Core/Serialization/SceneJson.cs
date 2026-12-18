@@ -200,6 +200,63 @@ public static class SceneJson
         }
     }
 
+    /// <summary>
+    /// 读档并兼容旧模型：只有 elements、没有 parts 数组的旧存档（网站存档）按元件自带的结构件参数
+    /// 生成整套零件，并对齐到同一光轴高度（每项都带数值型 postSlide 的新存档不对齐——沿用网站口径）。
+    /// 打开项目 / 导入存档都走这里。
+    /// </summary>
+    public static Scene LoadAuto(string json)
+    {
+        var scene = Load(json);
+        // 新格式的存档一定带 table 块；没有 parts 又没有 table 的才是网站旧存档。
+        // （新存档里可以只有「还没装到镜架的散件光学件」而没有零件，不能把它误当旧档转换。）
+        if (scene.Parts.Count == 0 && scene.Elements.Count > 0 && !HasTableBlock(json))
+        {
+            double requestedZ = scene.Elements[0].Pos.Z;
+            bool everyHasSlide = EveryElementHasPostSlide(json);
+            LegacyAssembly.Convert(scene);
+            if (!everyHasSlide) AssemblyResolver.AlignAxis(scene, requestedZ);
+        }
+        return scene;
+    }
+
+    private static bool HasTableBlock(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("table", out _);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>原始存档 JSON 的 elements 是否每一项都带数值型 postSlide（网站「新存档」判据）。</summary>
+    private static bool EveryElementHasPostSlide(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("elements", out var arr) ||
+                arr.ValueKind != JsonValueKind.Array) return false;
+            int n = 0;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) return false;
+                if (!item.TryGetProperty("postSlide", out var v) ||
+                    v.ValueKind != JsonValueKind.Number) return false;
+                n++;
+            }
+            return n > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static OpticalElement ReadElement(JsonElement item, int index)
     {
         var type = ElementTypeNames.Parse(StringOrNull(item, "type"));

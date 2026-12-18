@@ -1,0 +1,389 @@
+using System.IO;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using OpticalBench.Core.Model;
+using OpticalBench.Core.Projects;
+using OpticalBench.Core.Serialization;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+
+namespace OpticalBench.App;
+
+/// <summary>
+/// 项目管理 + 入口门户：启动先到门户（项目列表），可新建 / 打开 / 重命名 / 删除项目、导入存档 JSON；
+/// 编辑器顶栏「保存」写回当前项目，「门户」自动保存后回到首页。
+/// 项目库是 Core 的 <see cref="ProjectStore"/>（默认 我的文档\OpticalBench\Projects）。
+/// </summary>
+public sealed partial class MainPage
+{
+    private readonly ProjectStore _projectStore = new();
+    private string? _currentProjectId;
+    private string? _currentProjectName;
+
+    // ── 门户 ────────────────────────────────────────────────────────────────
+
+    private void ShowPortal()
+    {
+        RefreshPortalList();
+        PortalOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshPortalList()
+    {
+        PortalList.Children.Clear();
+        IReadOnlyList<ProjectInfo> projects;
+        try
+        {
+            projects = _projectStore.List();
+        }
+        catch (Exception ex)
+        {
+            PortalFooter.Text = $"读取项目目录失败：{ex.Message}（{_projectStore.RootDirectory}）";
+            return;
+        }
+
+        PortalFooter.Text = $"项目目录：{_projectStore.RootDirectory}　·　共 {projects.Count} 个项目";
+
+        if (projects.Count == 0)
+        {
+            PortalList.Children.Add(new TextBlock
+            {
+                Text = "还没有项目。点上面的「＋ 新建项目」开始一个吧。",
+                FontSize = 16,
+                Foreground = (Brush)App.Current.Resources["ObNeutralForeground3"],
+                Margin = new Thickness(0, 24, 0, 0),
+            });
+            return;
+        }
+
+        foreach (var p in projects) PortalList.Children.Add(BuildProjectCard(p));
+    }
+
+    private Border BuildProjectCard(ProjectInfo info)
+    {
+        var name = new TextBlock
+        {
+            Text = info.Name,
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)App.Current.Resources["ObNeutralForeground1"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var meta = new TextBlock
+        {
+            Text = $"{info.ElementCount} 个光学件 · {info.PartCount} 个零件 · 底板 {info.TableSizeX:0}×{info.TableSizeY:0} mm · 修改于 {info.ModifiedText}",
+            FontSize = 13,
+            Foreground = (Brush)App.Current.Resources["ObNeutralForeground3"],
+        };
+        var left = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        left.Children.Add(name);
+        left.Children.Add(meta);
+
+        var open = new Button
+        {
+            Content = "打开", Tag = info.Id,
+            Background = (Brush)App.Current.Resources["ObBrandBackground"],
+            Foreground = (Brush)App.Current.Resources["ObScreenWhite"],
+            Padding = new Thickness(16, 6, 16, 6),
+            CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
+        };
+        open.Click += PortalCardOpen_Click;
+        AutomationProperties.SetName(open, $"打开项目 {info.Name}");
+
+        var rename = new Button
+        {
+            Content = "重命名", Tag = info.Id,
+            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
+        };
+        rename.Click += PortalCardRename_Click;
+        AutomationProperties.SetName(rename, $"重命名项目 {info.Name}");
+
+        var del = new Button
+        {
+            Content = "删除", Tag = info.Id,
+            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
+        };
+        del.Click += PortalCardDelete_Click;
+        AutomationProperties.SetName(del, $"删除项目 {info.Name}");
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        buttons.Children.Add(open);
+        buttons.Children.Add(rename);
+        buttons.Children.Add(del);
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(left);
+        Grid.SetColumn(buttons, 1);
+        grid.Children.Add(buttons);
+
+        return new Border
+        {
+            Background = (Brush)App.Current.Resources["ObNeutralBackground2"],
+            BorderBrush = (Brush)App.Current.Resources["ObNeutralStroke1"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = (CornerRadius)App.Current.Resources["ObCornerLarge"],
+            Padding = new Thickness(20, 16, 20, 16),
+            Child = grid,
+        };
+    }
+
+    private async void PortalNewButton_Click(object sender, RoutedEventArgs e)
+    {
+        int count = 1;
+        try { count = _projectStore.List().Count + 1; } catch { /* ignore */ }
+        string? name = await PromptProjectName("新建项目", $"新项目 {count}");
+        if (name is null) return;
+        try
+        {
+            var info = _projectStore.Create(name);
+            ApplyOpenedProject(info.Id, info.Name, new Scene());
+        }
+        catch (Exception ex)
+        {
+            PortalFooter.Text = $"新建项目失败：{ex.Message}";
+        }
+    }
+
+    private async void PortalImportButton_Click(object sender, RoutedEventArgs e) => await ImportProjectFromFileAsync();
+
+    private void PortalRefreshButton_Click(object sender, RoutedEventArgs e) => RefreshPortalList();
+
+    private void PortalCardOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id }) OpenProjectById(id);
+    }
+
+    private async void PortalCardRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        ProjectInfo? info = null;
+        try { info = _projectStore.List().FirstOrDefault(p => p.Id == id); } catch { /* ignore */ }
+        if (info is null) return;
+        string? name = await PromptProjectName("重命名项目", info.Name);
+        if (name is null || name == info.Name) return;
+        try
+        {
+            _projectStore.Rename(id, name);
+            if (_currentProjectId == id)
+            {
+                _currentProjectName = name;
+                UpdateProjectTitle();
+            }
+            RefreshPortalList();
+        }
+        catch (Exception ex)
+        {
+            PortalFooter.Text = $"重命名失败：{ex.Message}";
+        }
+    }
+
+    private async void PortalCardDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        ProjectInfo? info = null;
+        try { info = _projectStore.List().FirstOrDefault(p => p.Id == id); } catch { /* ignore */ }
+        if (info is null)
+        {
+            RefreshPortalList();
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            Title = "删除项目",
+            Content = $"删除项目「{info.Name}」？此操作不可恢复。",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            _projectStore.Delete(id);
+            if (_currentProjectId == id)
+            {
+                _currentProjectId = null;
+                _currentProjectName = null;
+                UpdateProjectTitle();
+            }
+            RefreshPortalList();
+        }
+        catch (Exception ex)
+        {
+            PortalFooter.Text = $"删除失败：{ex.Message}";
+        }
+    }
+
+    private async Task<string?> PromptProjectName(string title, string initial)
+    {
+        var box = new TextBox
+        {
+            Text = initial,
+            PlaceholderText = "项目名称",
+            MaxLength = 80,
+        };
+        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = box,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        string name = box.Text.Trim();
+        return name.Length == 0 ? null : name;
+    }
+
+    // ── 打开 / 保存 ──────────────────────────────────────────────────────────
+
+    private void OpenProjectById(string id)
+    {
+        try
+        {
+            var (info, scene) = _projectStore.Open(id);
+            ApplyOpenedProject(info.Id, info.Name, scene);
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"打开项目失败：{ex.Message}";
+            UpdateStatus();
+            PortalFooter.Text = $"打开项目失败：{ex.Message}";
+        }
+    }
+
+    private void ApplyOpenedProject(string id, string name, Scene scene)
+    {
+        _scene = scene;
+        _currentProjectId = id;
+        _currentProjectName = name;
+        _selectedId = null;
+        _attachCandidateId = null;
+        _currentPresetId = null;
+        ClearPresetHighlight();
+        PortalOverlay.Visibility = Visibility.Collapsed;
+        ResetCamera();
+        Refresh(true);
+        UpdateProjectTitle();
+        _statusExtra = $"已打开项目「{name}」：{_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件";
+        UpdateStatus();
+    }
+
+    private void ClearPresetHighlight()
+    {
+        foreach (var child in PresetHost.Children)
+            if (child is Button b && b.Tag is string)
+            {
+                b.Background = (Brush)App.Current.Resources["ObNeutralBackground1"];
+                b.Foreground = (Brush)App.Current.Resources["ObNeutralForeground1"];
+            }
+    }
+
+    private void UpdateProjectTitle()
+    {
+        string title = _currentProjectName is null
+            ? "光学平台 · 光路仿真"
+            : $"{_currentProjectName} — 光学平台 · 光路仿真";
+        if (App.RootWindow is MainWindow mw) mw.SetProjectTitle(title);
+        ProjectNameText.Text = _currentProjectName ?? string.Empty;
+    }
+
+    /// <summary>保存到当前项目（没有当前项目时：起个名字存成新项目）。</summary>
+    private async void SaveProject()
+    {
+        if (_currentProjectId is null)
+        {
+            string? name = await PromptProjectName("保存为新项目", "未命名项目");
+            if (name is null) return;
+            try
+            {
+                var created = _projectStore.Create(name, _scene);
+                _currentProjectId = created.Id;
+                _currentProjectName = created.Name;
+                UpdateProjectTitle();
+                _statusExtra = $"已保存为新项目「{name}」";
+            }
+            catch (Exception ex)
+            {
+                _statusExtra = $"保存失败：{ex.Message}";
+            }
+            UpdateStatus();
+            return;
+        }
+
+        try
+        {
+            var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
+            _currentProjectName = info.Name;
+            UpdateProjectTitle();
+            _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"保存失败：{ex.Message}";
+        }
+        UpdateStatus();
+    }
+
+    /// <summary>顶栏「门户」：先把当前项目存盘，再回门户。</summary>
+    private void PortalButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentProjectId is not null)
+        {
+            try
+            {
+                var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
+                _currentProjectName = info.Name;
+            }
+            catch (Exception ex)
+            {
+                _statusExtra = $"自动保存失败：{ex.Message}";
+            }
+        }
+        _selectedId = null;
+        _attachCandidateId = null;
+        ShowPortal();
+        UpdateStatus();
+    }
+
+    /// <summary>导入存档 JSON（旧的 存档 / Ctrl+O）：读进来当新项目（复制进项目库）。</summary>
+    private async Task ImportProjectFromFileAsync()
+    {
+        try
+        {
+            var picker = new FileOpenPicker();
+            InitPicker(picker);
+            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+            picker.FileTypeFilter.Add(".json");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+
+            string json = await FileIO.ReadTextAsync(file);
+            var scene = SceneJson.LoadAuto(json);
+            string name = Path.GetFileNameWithoutExtension(file.Name);
+            if (string.IsNullOrWhiteSpace(name)) name = "导入的存档";
+            var info = _projectStore.Create(name, scene);
+            ApplyOpenedProject(info.Id, info.Name, scene);
+        }
+        catch (Exception ex)
+        {
+            _statusExtra = $"导入失败：{ex.Message}";
+            UpdateStatus();
+            PortalFooter.Text = $"导入失败：{ex.Message}";
+        }
+    }
+}

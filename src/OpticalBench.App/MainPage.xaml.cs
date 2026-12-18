@@ -113,7 +113,7 @@ public sealed partial class MainPage : Page
         {
             _ready = true;
             ApplyTheme();
-            LoadPreset(PresetLibrary.All.Count > 0 ? PresetLibrary.All[0].Id : string.Empty);
+            ShowPortal();   // 启动先到项目门户（新建 / 打开项目）
         };
     }
 
@@ -1151,8 +1151,8 @@ public sealed partial class MainPage : Page
 
         if (ctrl)
         {
-            if (e.Key == VirtualKey.S) { Save(); e.Handled = true; }
-            else if (e.Key == VirtualKey.O) { Load(); e.Handled = true; }
+            if (e.Key == VirtualKey.S) { SaveProject(); e.Handled = true; }
+            else if (e.Key == VirtualKey.O) { _ = ImportProjectFromFileAsync(); e.Handled = true; }
             else if (e.Key == VirtualKey.Left) { _camera.YawDeg += 15f; ApplyCamera(); e.Handled = true; }
             else if (e.Key == VirtualKey.Right) { _camera.YawDeg -= 15f; ApplyCamera(); e.Handled = true; }
             else if (e.Key == VirtualKey.Up)
@@ -1307,92 +1307,10 @@ public sealed partial class MainPage : Page
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
     }
 
-    private async void Save()
-    {
-        try
-        {
-            var picker = new FileSavePicker();
-            InitPicker(picker);
-            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-            picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
-            picker.SuggestedFileName = "光路方案.json";
-            var file = await picker.PickSaveFileAsync();
-            if (file is null) return;
-            await FileIO.WriteTextAsync(file, SceneJson.Save(_scene));
-            _statusExtra = "已导出方案 JSON";
-            UpdateStatus();
-        }
-        catch (Exception ex)
-        {
-            _statusExtra = $"存档失败：{ex.Message}";
-            UpdateStatus();
-        }
-    }
+    private void SaveButton_Click(object sender, RoutedEventArgs e) => SaveProject();
 
-    private async void Load()
-    {
-        try
-        {
-            var picker = new FileOpenPicker();
-            InitPicker(picker);
-            picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-            picker.FileTypeFilter.Add(".json");
-            var file = await picker.PickSingleFileAsync();
-            if (file is null) return;
-            string json = await FileIO.ReadTextAsync(file);
-            _scene = SceneJson.Load(json);
+    private void LoadButton_Click(object sender, RoutedEventArgs e) => _ = ImportProjectFromFileAsync();
 
-            // 旧存档（没有 parts 数组）：按元件自带的结构件参数生成整套零件。
-            if (_scene.Parts.Count == 0)
-            {
-                double requestedZ = _scene.Elements.Count > 0 ? _scene.Elements[0].Pos.Z : 100d;
-                bool everyHasSlide = JsonEveryElementHasPostSlide(json);
-                LegacyAssembly.Convert(_scene);
-                if (!everyHasSlide) AssemblyResolver.AlignAxis(_scene, requestedZ);
-            }
-
-            _selectedId = null;
-            _attachCandidateId = null;
-            _currentPresetId = null;
-            ResetCamera();
-            Refresh(true);
-            _statusExtra = $"已载入 {_scene.Elements.Count} 个光学件 · {_scene.Parts.Count} 个零件";
-            UpdateStatus();
-        }
-        catch (Exception ex)
-        {
-            _statusExtra = $"读档失败：{ex.Message}";
-            UpdateStatus();
-        }
-    }
-
-    /// <summary>原始存档 JSON 的 elements 是否每一项都带数值型 postSlide（网站「新存档」判据）。</summary>
-    private static bool JsonEveryElementHasPostSlide(string json)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("elements", out var arr) ||
-                arr.ValueKind != System.Text.Json.JsonValueKind.Array) return false;
-            int n = 0;
-            foreach (var item in arr.EnumerateArray())
-            {
-                if (item.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
-                if (!item.TryGetProperty("postSlide", out var v) ||
-                    v.ValueKind != System.Text.Json.JsonValueKind.Number) return false;
-                n++;
-            }
-            return n > 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private void SaveButton_Click(object sender, RoutedEventArgs e) => Save();
-
-    private void LoadButton_Click(object sender, RoutedEventArgs e) => Load();
 
     private async void ClearButton_Click(object sender, RoutedEventArgs e)
     {
