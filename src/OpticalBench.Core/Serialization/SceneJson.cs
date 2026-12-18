@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using OpticalBench.Core.Assembly;
+using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Render;
 
@@ -134,9 +135,20 @@ public static class SceneJson
     /// 若读档时丢弃，显微预设往返存档后激光会退回兜底光线数而严重缺光。
     /// 数组/对象类型的未声明字段无法放进 <see cref="ParamBag"/>（仅标量），会被忽略。
     /// </para>
+    /// <para>
+    /// 容错：不认识的元件 <c>type</c> / 零件 <c>kind</c> 会被跳过（不再让整份存档打不开），
+    /// 相关的告警由 <see cref="LoadWithWarnings"/> 返回；本重载丢弃告警，行为与旧版一致。
+    /// </para>
     /// elements 不是数组或 JSON 非法时抛 FormatException（中文消息）。
     /// </summary>
-    public static Scene Load(string json)
+    public static Scene Load(string json) => LoadWithWarnings(json).Scene;
+
+    /// <summary>
+    /// 容错读档 + 中文告警：除了 <see cref="Load(string)"/> 的行为外，还把读档时发现的问题
+    /// （不认识的元件类型 / 零件种类被跳过、未知零件型号、重复 id、一架多件、parent 成环……）
+    /// 以文本形式返回，供界面提示用户。结构非法（JSON 坏掉、elements 不是数组）仍抛 FormatException。
+    /// </summary>
+    public static (Scene Scene, IReadOnlyList<string> Warnings) LoadWithWarnings(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
         JsonDocument document;
@@ -158,6 +170,7 @@ public static class SceneJson
                 throw new FormatException("存档格式不正确：elements 必须是数组");
 
             var scene = new Scene();
+            var warnings = new List<string>();
 
             // 平台底板规格（可选）：没写就保持默认 1200×800。
             if (root.TryGetProperty("table", out var tableEl) && tableEl.ValueKind == JsonValueKind.Object)
@@ -181,22 +194,42 @@ public static class SceneJson
                 int partIndex = 0;
                 foreach (var item in partsArray.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Object)
-                        throw new FormatException($"存档格式不正确：parts 第 {partIndex + 1} 项必须是对象");
-                    scene.Parts.Add(ReadPart(item, partIndex + 1));
                     partIndex++;
+                    if (item.ValueKind != JsonValueKind.Object)
+                        throw new FormatException($"存档格式不正确：parts 第 {partIndex} 项必须是对象");
+                    var part = ReadPart(item, partIndex, warnings, out bool skip);
+                    if (skip || part is null) continue;
+                    if (IsDuplicatePartId(scene, part.Id))
+                    {
+                        warnings.Add($"跳过 1 个重复 id 的零件（id={part.Id}）");
+                        continue;
+                    }
+                    if (!PartLibrary.TryGet(part.ModelKey, out _))
+                        warnings.Add($"未知的零件型号：{part.ModelKey}（第 {partIndex} 个零件，已保留）");
+                    scene.Parts.Add(part);
                 }
             }
 
             int index = 0;
             foreach (var item in array.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                    throw new FormatException($"存档格式不正确：elements 第 {index + 1} 项必须是对象");
-                scene.Elements.Add(ReadElement(item, index + 1));
                 index++;
+                if (item.ValueKind != JsonValueKind.Object)
+                    throw new FormatException($"存档格式不正确：elements 第 {index} 项必须是对象");
+                var typeText = StringOrNull(item, "type");
+                var element = ReadElement(item, index, typeText, warnings);
+                if (element is null) continue;
+                if (IsDuplicateElementId(scene, element.Id))
+                {
+                    warnings.Add($"跳过 1 个重复 id 的元件（id={element.Id}）");
+                    continue;
+                }
+                scene.Elements.Add(element);
             }
-            return scene;
+
+            ValidateMountConflicts(scene, warnings);
+            BreakParentCycles(scene, warnings);
+            return (scene, warnings);
         }
     }
 
@@ -205,9 +238,12 @@ public static class SceneJson
     /// 生成整套零件，并对齐到同一光轴高度（每项都带数值型 postSlide 的新存档不对齐——沿用网站口径）。
     /// 打开项目 / 导入存档都走这里。
     /// </summary>
-    public static Scene LoadAuto(string json)
+    public static Scene LoadAuto(string json) => LoadAutoWithWarnings(json).Scene;
+
+    /// <summary>带告警的 <see cref="LoadAuto(string)"/>：读档容错 + 旧模型兼容，告警同 <see cref="LoadWithWarnings"/>。</summary>
+    public static (Scene Scene, IReadOnlyList<string> Warnings) LoadAutoWithWarnings(string json)
     {
-        var scene = Load(json);
+        var (scene, warnings) = LoadWithWarnings(json);
         // 新格式的存档一定带 table 块；没有 parts 又没有 table 的才是网站旧存档。
         // （新存档里可以只有「还没装到镜架的散件光学件」而没有零件，不能把它误当旧档转换。）
         if (scene.Parts.Count == 0 && scene.Elements.Count > 0 && !HasTableBlock(json))
@@ -217,7 +253,7 @@ public static class SceneJson
             LegacyAssembly.Convert(scene);
             if (!everyHasSlide) AssemblyResolver.AlignAxis(scene, requestedZ);
         }
-        return scene;
+        return (scene, warnings);
     }
 
     private static bool HasTableBlock(string json)
@@ -257,9 +293,14 @@ public static class SceneJson
         }
     }
 
-    private static OpticalElement ReadElement(JsonElement item, int index)
+    /// <summary>读一个元件；type 认不出来时返回 null（调用方已记告警），不再抛异常。</summary>
+    private static OpticalElement? ReadElement(JsonElement item, int index, string? typeText, List<string> warnings)
     {
-        var type = ElementTypeNames.Parse(StringOrNull(item, "type"));
+        if (!ElementTypeNames.TryParse(typeText, out var type))
+        {
+            warnings.Add($"跳过 1 个无法识别的元件（type={typeText ?? "(缺少 type)"}）");
+            return null;
+        }
         var schema = ElementSchemas.Get(type);
         var element = new OpticalElement
         {
@@ -328,11 +369,24 @@ public static class SceneJson
             return element;
         }
 
-    private static Part ReadPart(JsonElement item, int index)
+    /// <summary>读一个零件；kind 认不出来时记告警并返回 null（跳过该条），不再抛异常。</summary>
+    private static Part? ReadPart(JsonElement item, int index, List<string> warnings, out bool skip)
     {
-        var kind = PartKindNames.Parse(StringOrNull(item, "kind"));
-        var model = StringOrNull(item, "model")
-                    ?? throw new FormatException($"存档格式不正确：parts 第 {index} 项缺少 model 字段");
+        skip = false;
+        var kindText = StringOrNull(item, "kind");
+        if (!PartKindNames.TryParse(kindText, out var kind))
+        {
+            warnings.Add($"跳过 1 个无法识别的零件（kind={kindText ?? "(缺少 kind)"}）");
+            skip = true;
+            return null;
+        }
+        var model = StringOrNull(item, "model");
+        if (model is null)
+        {
+            warnings.Add($"跳过 1 个缺少 model 的零件（kind={kindText}）");
+            skip = true;
+            return null;
+        }
         var part = new Part
         {
             Id = StringOrNull(item, "id") ?? Scene.NewId("part-" + model.ToLowerInvariant(), index),
@@ -366,6 +420,60 @@ public static class SceneJson
             }
         }
         return part;
+    }
+
+    // ── 结构校验（只记告警 + 安全处理，不抛异常）───────────────────────────
+
+    private static bool IsDuplicateElementId(Scene scene, string id) =>
+        scene.Elements.Any(e => string.Equals(e.Id, id, StringComparison.Ordinal));
+
+    private static bool IsDuplicatePartId(Scene scene, string id) =>
+        scene.Parts.Any(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+
+    /// <summary>一架多件：同一个镜架 id 被多个光学件挂上。保留第一件，其余脱挂并告警。</summary>
+    private static void ValidateMountConflicts(Scene scene, List<string> warnings)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var el in scene.Elements)
+        {
+            if (el.MountPartId is null) continue;
+            if (seen.TryGetValue(el.MountPartId, out var first))
+            {
+                warnings.Add($"一架多件：镜架 {el.MountPartId} 上装了多个光学件（{first}、{el.Id}）：已保留 {first}，{el.Id} 已拆下");
+                el.MountPartId = null;
+                continue;
+            }
+            seen[el.MountPartId] = el.Id;
+        }
+    }
+
+    /// <summary>
+    /// parent 成环：沿 ParentId 追父链，追到自己则把成环那条的 ParentId 置空（避免解析死循环）并告警。
+    /// </summary>
+    private static void BreakParentCycles(Scene scene, List<string> warnings)
+    {
+        var byId = new Dictionary<string, Part>(StringComparer.Ordinal);
+        foreach (var p in scene.Parts)
+            if (!byId.ContainsKey(p.Id)) byId[p.Id] = p;
+
+        foreach (var part in scene.Parts)
+        {
+            // 只从「还留着 ParentId 的」零件出发找环（已经断开的点自然不再成环）。
+            if (part.ParentId is null) continue;
+            var visited = new HashSet<string>(StringComparer.Ordinal) { part.Id };
+            var cur = part;
+            while (cur.ParentId is not null && byId.TryGetValue(cur.ParentId, out var parent))
+            {
+                if (!visited.Add(parent.Id))
+                {
+                    // 回到已访问的零件 → 有环。断开当前这条边（cur → parent）。
+                    warnings.Add($"零件 parent 成环（{part.Id} → {cur.ParentId}）：已断开 {cur.Id} 的 parent");
+                    cur.ParentId = null;
+                    break;
+                }
+                cur = parent;
+            }
+        }
     }
 
     private static Vector3 ReadPos(JsonElement item, Vector3 fallback)
