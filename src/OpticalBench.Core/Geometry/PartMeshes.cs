@@ -127,7 +127,7 @@ public static class PartMeshes
             }
 
             case PartKind.Mount:
-                BuildMount(scene, part, state, isDark, back,
+                BuildMount(scene, resolved, part, state, isDark, back,
                     (data, mat, role) => AddPart(data, mat, role), Official);
                 break;
 
@@ -193,7 +193,7 @@ public static class PartMeshes
     }
 
     /// <summary>镜架网格：按 <see cref="MountSpec.Style"/> 分支，几何口径逐条对应网站 buildMountMesh。</summary>
-    private static void BuildMount(Scene scene, Part part, ResolvedPart state, bool isDark, int back,
+    private static void BuildMount(Scene scene, ResolvedScene resolved, Part part, ResolvedPart state, bool isDark, int back,
         Action<MeshData, MaterialSpec, string?> addPart,
         Func<string, Func<MeshData, MeshData>, MaterialSpec?, string?, bool> official)
     {
@@ -266,14 +266,36 @@ public static class PartMeshes
                 }
 
                 float sp = (float)cage.RodSpacing * 0.5f;
-                for (int sx = -1; sx <= 1; sx += 2)
-                    for (int sy = -1; sy <= 1; sy += 2)
+                // 同轴串起来的笼板共用一套笼杆：整条链只由链条第一块（沿轴最靠后的那块）画 4 根贯穿全链的长杆，
+                // 杆穿进每一块笼板的笼孔、两端再伸出一截（伸展量 rodExt 可调）；其它笼板自己不画杆。
+                var chain = CageChain.ChainOf(scene, resolved, part.Id);
+                if (chain.Count >= 2)
+                {
+                    if (ReferenceEquals(chain[0].Part, part))
                     {
-                        if (!official(cage.RodKey, d => d.Translate(new Vector3(sx * sp, sy * sp, 0)).Bake(basis), null, null))
-                            Head(MeshPrimitives.Cylinder((float)cage.RodDiameter * 0.5f, 50.8f, 16)
-                                    .Translate(new Vector3(sx * sp, sy * sp, 0)),
-                                MeshMaterials.Steel(isDark));
+                        double ext = CageChain.RodExtension(scene, chain);
+                        double zLo = chain[0].Along - chain[0].HalfThick - ext;
+                        double zHi = chain[^1].Along + chain[^1].HalfThick + ext;
+                        float len = MathF.Max(1f, (float)(zHi - zLo));
+                        float zc = (float)((zLo + zHi) * 0.5);
+                        for (int sx = -1; sx <= 1; sx += 2)
+                            for (int sy = -1; sy <= 1; sy += 2)
+                                Head(MeshPrimitives.Cylinder((float)cage.RodDiameter * 0.5f, len, 16)
+                                        .Translate(new Vector3(sx * sp, sy * sp, zc)),
+                                    MeshMaterials.Steel(isDark));
                     }
+                }
+                else
+                {
+                    for (int sx = -1; sx <= 1; sx += 2)
+                        for (int sy = -1; sy <= 1; sy += 2)
+                        {
+                            if (!official(cage.RodKey, d => d.Translate(new Vector3(sx * sp, sy * sp, 0)).Bake(basis), null, null))
+                                Head(MeshPrimitives.Cylinder((float)cage.RodDiameter * 0.5f, 50.8f, 16)
+                                        .Translate(new Vector3(sx * sp, sy * sp, 0)),
+                                    MeshMaterials.Steel(isDark));
+                        }
+                }
                 Head(MeshPrimitives.Box(16, 20, 10, new Vector3(0, lb - 4, 0)), MeshMaterials.Anodized(isDark));
                 break;
             }

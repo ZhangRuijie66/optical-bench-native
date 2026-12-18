@@ -377,13 +377,17 @@ public sealed partial class MainPage
             PropsHost.Children.Add(GroupHeader("桌面位置"));
             AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
             {
+                double d = v - part.Pos.X;
                 part.Pos = new Vector3((float)v, part.Pos.Y, 0f);
+                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, d, 0);
                 RealignFixedClamps();
                 Refresh(false);
             });
             AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
+                double d = v - part.Pos.Y;
                 part.Pos = new Vector3(part.Pos.X, (float)v, 0f);
+                if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, 0, d);
                 RealignFixedClamps();
                 Refresh(false);
             });
@@ -452,8 +456,69 @@ public sealed partial class MainPage
             NoteLine(optic is null ? "镜架里还没有光学件" : $"装着：{optic.Name}");
         }
 
+        AddCoaxialGroupSection(part.Id);
+        AddCageChainSection(part);
+
         if (part.ParentId is not null) ActionButton("拆下", DetachSelected);
         ActionButton("删除", () => DeleteEntity(part.Id));
+    }
+
+    /// <summary>
+    /// 同轴组：同高（同轴）的几条「支架→接杆→镜架→光学件」装配体可以编成一组系统 —— 拖动 / 步进其中任意一条，
+    /// 整组一起平移（<see cref="CoaxialGroup"/>）。高度 / 接杆插入深度本来就已同轴联动。
+    /// </summary>
+    private void AddCoaxialGroupSection(string entityId)
+    {
+        var resolved = AssemblyResolver.Resolve(_scene);
+        var roots = CoaxialGroup.CoaxialRoots(_scene, resolved, entityId);
+        string? gid = CoaxialGroup.GroupIdOf(_scene, entityId);
+        int members = gid is null ? 0 : CoaxialGroup.RootsInGroup(_scene, gid).Count;
+        if (roots.Count < 2 && gid is null) return;
+
+        PropsHost.Children.Add(GroupHeader("同轴组"));
+        if (gid is not null)
+            NoteLine($"已编为一组：{members} 条装配体（拖动 / 步进任一条，整组一起平移）");
+
+        if (roots.Count >= 2 && (gid is null || roots.Count > members))
+        {
+            string label = gid is null ? $"编为同轴组（{roots.Count} 条装配体）" : $"把同轴的 {roots.Count} 条并入本组";
+            ActionButton(label, () =>
+            {
+                int n = CoaxialGroup.Group(_scene, AssemblyResolver.Resolve(_scene), entityId, gid);
+                _statusExtra = n > 0 ? $"已把 {n} 条同轴装配体编成一组：拖动任意一条整组平移" : "没有可以编组的同轴装配体";
+                Refresh(true);
+            });
+        }
+        if (gid is not null)
+        {
+            ActionButton("解散同轴组", () =>
+            {
+                int n = CoaxialGroup.Ungroup(_scene, entityId);
+                _statusExtra = $"已解散同轴组（{n} 条装配体各自独立）";
+                Refresh(true);
+            });
+        }
+    }
+
+    /// <summary>
+    /// 笼式链：同一条光轴上串起来的笼板共用 4 根笼杆（穿过全部笼板）。这里给「笼杆伸出」调节 ——
+    /// 调小 = 杆缩回板面，调大 = 从最后一块板穿出来一截。
+    /// </summary>
+    private void AddCageChainSection(Part part)
+    {
+        var chain = CageChain.ChainOf(_scene, AssemblyResolver.Resolve(_scene), part.Id);
+        if (chain.Count < 2) return;
+
+        PropsHost.Children.Add(GroupHeader("笼式链"));
+        NoteLine($"{chain.Count} 块笼板串在同一条光轴上：4 根笼杆穿过全部笼板（共用一套杆）");
+        double ext = CageChain.RodExtension(_scene, chain);
+        AddNumber(PropsHost, "笼杆伸出", ext, "mm", 5, 0, 300, v =>
+        {
+            CageChain.SetRodExtension(_scene, AssemblyResolver.Resolve(_scene), part.Id, v);
+            _statusExtra = $"笼杆两端各伸出 {v:0.#} mm（穿进去 / 穿出来）";
+            Refresh(false);
+            UpdateStatus();
+        });
     }
 
     /// <summary>
@@ -638,6 +703,7 @@ public sealed partial class MainPage
         }
         // 删除也放在面板顶部：选中 3D 里的元件后不用回到左侧列表，这里直接删（Delete 键同样可用）
         ActionButton("删除", () => DeleteEntity(el.Id));
+        AddCoaxialGroupSection(el.Id);
 
         // 位姿
         PropsHost.Children.Add(GroupHeader("位姿"));

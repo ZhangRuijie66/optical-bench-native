@@ -68,6 +68,7 @@ public sealed partial class MainPage : Page
     private string? _dragId;
     private bool _dragIsPart;
     private Vector3 _dragStartPos;
+    private readonly Dictionary<string, Vector3> _dragGroupStarts = new(StringComparer.Ordinal);   // 同轴组其它成员的起点位置
     private Vector3? _planeStart;
     private string? _lockAxis;
     private bool _pressMoved;
@@ -334,6 +335,21 @@ public sealed partial class MainPage : Page
         DragGhost.Visibility = Visibility.Visible;
         Canvas.SetLeft(DragGhost, p.X + 12);
         Canvas.SetTop(DragGhost, p.Y + 12);
+
+        // 指针在视口上方：跟拖动场景里的零件一样找装配目标（接杆→接杆支架、镜架→接杆、光学件→镜架……），
+        // 找到了就高亮目标、改写幽灵标签；松手即装上去。
+        string? candidate = null;
+        if (_pendingLibraryKey is not null &&
+            TryGetViewportWorld(e.GetCurrentPoint(Viewport).Position, out var world))
+            candidate = FindLibraryAttachTarget(_pendingLibraryKey, world);
+
+        if (candidate != _attachCandidateId)
+        {
+            _attachCandidateId = candidate;
+            Refresh(false);
+        }
+        if (candidate is not null && _scene.FindPart(candidate) is { } target)
+            DragGhostText.Text = $"{item?.Label ?? _pendingLibraryKey} → 装到 {target.Name} 上";
     }
 
     private void Root_PointerReleased(object sender, PointerRoutedEventArgs e)
@@ -344,26 +360,99 @@ public sealed partial class MainPage : Page
         _pendingLibraryKey = null;
         _libraryDragging = false;
         DragGhost.Visibility = Visibility.Collapsed;
-        if (!dragging) return;   // 没拖动 → 交给按钮 Click
+        if (!dragging) { ClearLibraryAttachPreview(); return; }   // 没拖动 → 交给按钮 Click
 
         var p = e.GetCurrentPoint(Viewport).Position;
         float w = (float)Viewport.ActualWidth, h = (float)Viewport.ActualHeight;
-        if (p.X < 0 || p.Y < 0 || p.X > w || p.Y > h) return;   // 拖到视口外 → 丢弃
+        if (p.X < 0 || p.Y < 0 || p.X > w || p.Y > h) { ClearLibraryAttachPreview(); return; }   // 拖到视口外 → 丢弃
 
         var world = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y, w, h, 0f);
-        if (world is null) return;
-        PlaceLibraryItem(key, world.Value);
+        if (world is null) { ClearLibraryAttachPreview(); return; }
+
+        string? attachTo = _attachCandidateId;   // 拖动中高亮的装配目标（没有则落到桌面）
+        _attachCandidateId = null;
+        PlaceLibraryItem(key, world.Value, attachTo);
     }
 
     private void Root_PointerCanceled(object sender, PointerRoutedEventArgs e)
     {
+        bool wasLibraryDrag = _pendingLibraryKey is not null;
         _pendingLibraryKey = null;
         _libraryDragging = false;
         DragGhost.Visibility = Visibility.Collapsed;
+        if (wasLibraryDrag) ClearLibraryAttachPreview();
     }
 
-    /// <summary>把库里的一个条目放到桌面上：单击给个空位，拖放落在指针位置。</summary>
-    private void PlaceLibraryItem(string key, Vector3? worldPos)
+    /// <summary>清掉「从元件库拖出时」的装配目标高亮。</summary>
+    private void ClearLibraryAttachPreview()
+    {
+        if (_attachCandidateId is null) return;
+        _attachCandidateId = null;
+        Refresh(false);
+    }
+
+    /// <summary>视口内的一点 → 桌面（z=0 平面）上的世界坐标；视口外 / 投影失败时返回 false。</summary>
+    private bool TryGetViewportWorld(Windows.Foundation.Point p, out Vector3 world)
+    {
+        world = default;
+        float w = (float)Viewport.ActualWidth, h = (float)Viewport.ActualHeight;
+        if (w <= 0 || h <= 0) return false;
+        if (p.X < 0 || p.Y < 0 || p.X > w || p.Y > h) return false;
+        var hit = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y, w, h, 0f);
+        if (hit is null) return false;
+        world = hit.Value;
+        return true;
+    }
+
+    // 探针：从库里拖出来、还没放进场景的新件，用「空场景里造一个同型号的探针」来问装配规则。
+    // 不进本场景、也不消耗本场景的编号序列（否则每动一下鼠标就把后面要放的件号往后推）。
+    private readonly Scene _probeScene = new();
+    private readonly Dictionary<string, Part> _partProbes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, OpticalElement> _opticProbes = new(StringComparer.Ordinal);
+
+    private Part LibraryPartProbe(LibraryItem item)
+    {
+        if (!_partProbes.TryGetValue(item.Key, out var probe))
+        {
+            probe = PartLibrary.Create(item.Part!.Key, _probeScene);
+            _partProbes[item.Key] = probe;
+        }
+        return probe;
+    }
+
+    private OpticalElement LibraryOpticProbe(LibraryItem item)
+    {
+        if (!_opticProbes.TryGetValue(item.Key, out var probe))
+        {
+            probe = ElementLibrary.Create(item.Optic!.Key, _probeScene);
+            _opticProbes[item.Key] = probe;
+        }
+        return probe;
+    }
+
+    /// <summary>
+    /// 从元件库拖出的新件能装到当前场景里的谁身上（按落点找最近的可装配目标）。
+    /// 零件：探针零件走 <see cref="AssemblyResolver.FindAttachTargetForPart(Scene, ResolvedScene, Part, Vector3, double)"/>；
+    /// 光学件：先找现成镜架，找不到再找还没装镜架的空接杆（松手时自动配镜架）。
+    /// </summary>
+    private string? FindLibraryAttachTarget(string key, Vector3 dropWorld)
+    {
+        var item = PartLibrary.Catalog.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.Ordinal));
+        if (item is null) return null;
+        var resolved = AssemblyResolver.Resolve(_scene);
+        if (item.Part is not null)
+            return AssemblyResolver.FindAttachTargetForPart(_scene, resolved, LibraryPartProbe(item), dropWorld);
+        if (item.Optic is not null)
+        {
+            var probe = LibraryOpticProbe(item);
+            return AssemblyResolver.FindMountTargetForOptic(_scene, resolved, probe, dropWorld)
+                   ?? AutoMount.FindBarePostTarget(_scene, resolved, probe, dropWorld);
+        }
+        return null;
+    }
+
+    /// <summary>把库里的一个条目放到桌面上：单击给个空位，拖放落在指针位置；<paramref name="attachTo"/> 给了就顺手装上去。</summary>
+    private void PlaceLibraryItem(string key, Vector3? worldPos, string? attachTo = null)
     {
         try
         {
@@ -371,12 +460,14 @@ public sealed partial class MainPage : Page
             if (item is null) return;
 
             Vector3 pos = worldPos ?? FreeSpot();
+            string newId;
             if (item.Optic is not null)
             {
                 var el = ElementLibrary.Create(item.Optic.Key, _scene);
                 el.Pos = new Vector3(pos.X, pos.Y, 0f);   // 还没装上镜架：平躺在桌面上
                 _scene.Add(el);
                 _selectedId = el.Id;
+                newId = el.Id;
                 _statusExtra = $"已把 {el.Name} 放到桌面（拖到镜架上装配）";
             }
             else
@@ -386,9 +477,21 @@ public sealed partial class MainPage : Page
                 part.Pos = new Vector3(pos.X, pos.Y, 0f);
                 _scene.AddPart(part);
                 _selectedId = part.Id;
+                newId = part.Id;
                 _statusExtra = part.Kind == PartKind.Clamp
                     ? $"已把 {part.Name}（自带螺丝，尚未拧入）放到桌面"
                     : $"已把 {part.Name} 放到桌面";
+            }
+            if (attachTo is not null)
+            {
+                // 落点上有兼容的装配目标：复用场景内拖动松手的同一套 TryAttach（装到 / 装进 / 自动配镜架）。
+                _dragId = newId;
+                _dragIsPart = item.Part is not null;
+                _attachCandidateId = attachTo;
+                TryAttach();
+                _dragId = null;
+                _dragIsPart = false;
+                _attachCandidateId = null;
             }
             Refresh(true);
         }
@@ -884,6 +987,11 @@ public sealed partial class MainPage : Page
         _dragStartPos = isPart
             ? _scene.FindPart(targetId)?.Pos ?? Vector3.Zero
             : _scene.FindById(targetId)?.Pos ?? Vector3.Zero;
+        // 同轴组：记下组内其它装配体根的起点位置（拖动时一起平移，保持相对位置）
+        _dragGroupStarts.Clear();
+        if (isPart && CoaxialGroup.GroupIdOf(_scene, targetId) is { } dragGroupId)
+            foreach (var rid in CoaxialGroup.RootsInGroup(_scene, dragGroupId))
+                if (rid != targetId && _scene.FindPart(rid) is { } rp0) _dragGroupStarts[rid] = rp0.Pos;
         _planeStart = CameraMath.ScreenToPlane(_camera, (float)p.Position.X, (float)p.Position.Y,
             (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
         SetCursor(InputSystemCursorShape.SizeAll);
@@ -968,6 +1076,16 @@ public sealed partial class MainPage : Page
                 if (_dragIsPart)
                 {
                     if (_scene.FindPart(_dragId) is { } part) part.Pos = new Vector3((float)nx, (float)ny, 0f);
+                    // 同轴组：组内其它装配体根按同一位移（以拖动起点快照算）一起平移
+                    if (_dragGroupStarts.Count > 0)
+                    {
+                        double gdx = nx - _dragStartPos.X, gdy = ny - _dragStartPos.Y;
+                        foreach (var (gid2, start) in _dragGroupStarts)
+                            if (_scene.FindPart(gid2) is { } peerPart)
+                                peerPart.Pos = new Vector3(
+                                    (float)Math.Clamp(start.X + gdx, -TableHalfX, TableHalfX),
+                                    (float)Math.Clamp(start.Y + gdy, -TableHalfY, TableHalfY), 0f);
+                    }
                 }
                 else if (_scene.FindById(_dragId) is { } el)
                 {
@@ -1263,10 +1381,13 @@ public sealed partial class MainPage : Page
         if (isPart)
         {
             if (_scene.FindPart(targetId) is not { } part) return;
+            double ox = part.Pos.X, oy = part.Pos.Y;
             part.Pos = new Vector3(
                 (float)Math.Clamp(part.Pos.X + dx, -TableHalfX, TableHalfX),
                 (float)Math.Clamp(part.Pos.Y + dy, -TableHalfY, TableHalfY),
                 0f);
+            // 同轴组：主根实际挪了多少，组内其它装配体根跟着挪多少
+            ShiftCoaxialGroupPeers(targetId, part.Pos.X - ox, part.Pos.Y - oy);
         }
         else if (_scene.FindById(targetId) is { } el)
         {
@@ -1274,6 +1395,22 @@ public sealed partial class MainPage : Page
                 (float)Math.Clamp(el.Pos.X + dx, -TableHalfX, TableHalfX),
                 (float)Math.Clamp(el.Pos.Y + dy, -TableHalfY, TableHalfY),
                 el.Pos.Z);
+        }
+    }
+
+    /// <summary>同轴组：主根挪了 (dx, dy) 之后，组内其它装配体根也按同一位移平移（钳在板内）。</summary>
+    private void ShiftCoaxialGroupPeers(string rootId, double dx, double dy)
+    {
+        if (dx == 0 && dy == 0) return;
+        if (CoaxialGroup.GroupIdOf(_scene, rootId) is not { } gid) return;
+        foreach (var rid in CoaxialGroup.RootsInGroup(_scene, gid))
+        {
+            if (rid == rootId) continue;
+            if (_scene.FindPart(rid) is not { } rp) continue;
+            rp.Pos = new Vector3(
+                (float)Math.Clamp(rp.Pos.X + dx, -TableHalfX, TableHalfX),
+                (float)Math.Clamp(rp.Pos.Y + dy, -TableHalfY, TableHalfY),
+                0f);
         }
     }
 

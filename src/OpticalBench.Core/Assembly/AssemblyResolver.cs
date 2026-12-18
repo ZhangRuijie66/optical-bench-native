@@ -372,10 +372,21 @@ public static class AssemblyResolver
         string draggedId, Vector3 dropWorld, double threshold = 45d)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        ArgumentNullException.ThrowIfNull(resolved);
-
         var child = scene.FindPart(draggedId);
-        if (child is null) return null;
+        return child is null ? null : FindAttachTargetForPart(scene, resolved, child, dropWorld, threshold);
+    }
+
+    /// <summary>
+    /// 同上，但直接拿零件对象 —— 给「从元件库拖出来、还没放进场景的新零件」用：
+    /// 拿一个探针零件按同一套装配规则问「这个落点能装到谁身上」。
+    /// </summary>
+    public static string? FindAttachTargetForPart(Scene scene, ResolvedScene resolved,
+        Part child, Vector3 dropWorld, double threshold = 45d)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        ArgumentNullException.ThrowIfNull(child);
+
         var allowed = AssemblyRules.AllowedParents(child.Kind);
         if (allowed.Count == 0) return null;
 
@@ -406,10 +417,17 @@ public static class AssemblyResolver
         string elementId, Vector3 dropWorld, double threshold = 45d)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        ArgumentNullException.ThrowIfNull(resolved);
-
         var element = scene.FindById(elementId);
-        if (element is null) return null;
+        return element is null ? null : FindMountTargetForOptic(scene, resolved, element, dropWorld, threshold);
+    }
+
+    /// <summary>同上，但直接给光学件对象（从元件库拖出的探针光学件，还没放进场景）。</summary>
+    public static string? FindMountTargetForOptic(Scene scene, ResolvedScene resolved,
+        OpticalElement element, Vector3 dropWorld, double threshold = 45d)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        ArgumentNullException.ThrowIfNull(element);
 
         string? best = null;
         double bestDistance = double.PositiveInfinity;

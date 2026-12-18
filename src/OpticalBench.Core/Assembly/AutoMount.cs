@@ -28,9 +28,18 @@ public static class AutoMount
         Vector3 dropWorld, double threshold = 45d)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        ArgumentNullException.ThrowIfNull(resolved);
         var element = scene.FindById(elementId);
-        if (element is null || element.MountPartId is not null) return null;
+        return element is null ? null : FindBarePostTarget(scene, resolved, element, dropWorld, threshold);
+    }
+
+    /// <summary>同上，但直接给光学件对象（从元件库拖出的探针光学件，还没放进场景）。</summary>
+    public static string? FindBarePostTarget(Scene scene, ResolvedScene resolved, OpticalElement element,
+        Vector3 dropWorld, double threshold = 45d)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(resolved);
+        ArgumentNullException.ThrowIfNull(element);
+        if (element.MountPartId is not null) return null;
         if (DefaultMountKeyFor(element) is null) return null;
 
         string? best = null;
