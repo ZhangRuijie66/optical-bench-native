@@ -300,7 +300,9 @@ public sealed partial class MainPage : Page
             if (_libraryDragging) return;   // 拖放已由 Root_PointerReleased 处理
             PlaceLibraryItem(item.Key, null);
         };
-        tile.PointerPressed += LibraryItem_PointerPressed;
+        // Button 的类处理会把 PointerPressed 标成已处理（普通的 += 收不到），
+        // 必须用 AddHandler + handledEventsToo，否则「从抽屉拖出元件」永远不会开始。
+        tile.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(LibraryItem_PointerPressed), true);
         return tile;
     }
 
@@ -315,6 +317,8 @@ public sealed partial class MainPage : Page
         _pendingLibraryKey = key;
         _libraryPressPoint = e.GetCurrentPoint(RootGrid).Position;
         _libraryDragging = false;
+        // 抓住指针：拖出按钮范围、一路拖进 3D 视口松手，移动与松手事件都还送得到我们这里。
+        b.CapturePointer(e.Pointer);
     }
 
     private void Root_PointerMoved(object sender, PointerRoutedEventArgs e)
