@@ -118,7 +118,10 @@ public class SceneJsonTests
         Assert.Contains("elements", ex.Message);
 
         Assert.Throws<FormatException>(() => SceneJson.Load("not json"));
-        Assert.Throws<FormatException>(() => SceneJson.Load("{\"elements\":[{\"type\":\"nope\"}]}"));
+        // 未知 type 不再让整份存档打不开：跳过该条并记一条中文告警（见 Load_UnknownType_...）。
+        var (scene, warnings) = SceneJson.LoadWithWarnings("{\"elements\":[{\"type\":\"nope\"}]}");
+        Assert.Empty(scene.Elements);
+        Assert.Single(warnings);
     }
 
     [Fact]
@@ -152,5 +155,173 @@ public class SceneJsonTests
 
         var lens = Assert.Single(SceneJson.Load(json).Elements);
         Assert.False(lens.Params.Contains("postSlide"));
+    }
+
+    // ── 容错读档（P0：一个不认识的类型不能让整份存档打不开）─────────────────
+
+    [Fact]
+    public void Load_UnknownType_IsSkippedWithWarning_AndRestSurvives()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1,
+              "elements": [
+                { "id": "lens-1", "type": "lens", "pos": [0, 0, 100], "f": 150 },
+                { "id": "future-1", "type": "quantum_widget", "pos": [50, 0, 100] },
+                { "id": "mirror-1", "type": "mirror", "pos": [100, 0, 100] }
+              ]
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        Assert.Equal(2, scene.Elements.Count);
+        Assert.Equal("lens-1", scene.Elements[0].Id);
+        Assert.Equal("mirror-1", scene.Elements[1].Id);
+        Assert.DoesNotContain(scene.Elements, e => e.Id == "future-1");
+
+        var w = Assert.Single(warnings);
+        Assert.Contains("无法识别", w);
+        Assert.Contains("quantum_widget", w);
+
+        // 旧的无告警 API 行为保持：不抛异常，成功返回剩下的元件。
+        Assert.Equal(2, SceneJson.Load(json).Elements.Count);
+    }
+
+    [Fact]
+    public void Load_UnknownPartKind_IsSkippedWithWarning()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1, "table": { "sizeX": 1200, "sizeY": 800 },
+              "parts": [
+                { "id": "p-ok", "kind": "post", "model": "TR100", "pos": [0, 0, 0] },
+                { "id": "p-bad", "kind": "wormhole", "model": "TR100" }
+              ],
+              "elements": []
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        var part = Assert.Single(scene.Parts);
+        Assert.Equal("p-ok", part.Id);
+        Assert.Contains(warnings, w => w.Contains("无法识别") && w.Contains("wormhole"));
+    }
+
+    [Fact]
+    public void Load_UnknownModel_IsKeptWithWarning()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1, "table": { "sizeX": 1200, "sizeY": 800 },
+              "parts": [
+                { "id": "p-ok", "kind": "holder", "model": "PH100", "pos": [0, 0, 0] },
+                { "id": "p-unknown", "kind": "mount", "model": "XYZ999" }
+              ],
+              "elements": []
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        Assert.Equal(2, scene.Parts.Count);                      // 未知型号的零件仍然保留
+        Assert.Contains(scene.Parts, p => p.Id == "p-unknown" && p.ModelKey == "XYZ999");
+        var w = Assert.Single(warnings);
+        Assert.Contains("未知的零件型号", w);
+        Assert.Contains("XYZ999", w);
+    }
+
+    [Fact]
+    public void Load_DuplicateId_KeepsFirst_LaterSkippedWithWarning()
+    {
+        const string json = """
+            {
+              "elements": [
+                { "id": "lens-dup", "type": "lens", "name": "first", "pos": [0, 0, 100] },
+                { "id": "lens-dup", "type": "mirror", "name": "second", "pos": [100, 0, 100] }
+              ]
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        var only = Assert.Single(scene.Elements);
+        Assert.Equal("lens-dup", only.Id);
+        Assert.Equal(ElementType.Lens, only.Type);               // 保留先到的
+        Assert.Equal("first", only.Name);
+        Assert.Contains(warnings, w => w.Contains("重复 id") && w.Contains("lens-dup"));
+    }
+
+    [Fact]
+    public void Load_MultipleOpticsOnOneMount_WarnsAndDetachesExtra()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1, "table": { "sizeX": 1200, "sizeY": 800 },
+              "parts": [
+                { "id": "m1", "kind": "mount", "model": "KM100", "pos": [0, 0, 0] }
+              ],
+              "elements": [
+                { "id": "e1", "type": "lens", "mountId": "m1", "pos": [0, 0, 100] },
+                { "id": "e2", "type": "mirror", "mountId": "m1", "pos": [0, 0, 100] }
+              ]
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        Assert.Equal(2, scene.Elements.Count);
+        Assert.Equal("m1", scene.Elements[0].MountPartId);        // 第一件仍装着
+        Assert.Null(scene.Elements[1].MountPartId);               // 第二件已拆下
+        Assert.Contains(warnings, w => w.Contains("一架多件") && w.Contains("m1"));
+    }
+
+    [Fact]
+    public void Load_ParentCycle_BreaksTheEdge_AndWarns_NoInfiniteLoop()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1, "table": { "sizeX": 1200, "sizeY": 800 },
+              "parts": [
+                { "id": "a", "kind": "holder", "model": "PH100", "parent": "b", "pos": [0, 0, 0] },
+                { "id": "b", "kind": "post", "model": "TR100", "parent": "a" }
+              ],
+              "elements": []
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        Assert.Equal(2, scene.Parts.Count);
+        Assert.Contains(warnings, w => w.Contains("成环"));
+        // 成环的那条 ParentId 被置空，父链不再是死循环
+        Assert.True(scene.Parts[0].ParentId is null || scene.Parts[1].ParentId is null);
+
+        // 解析绝不死循环（能返回）
+        var resolved = OpticalBench.Core.Assembly.AssemblyResolver.Resolve(scene);
+        Assert.NotNull(resolved);
+    }
+
+    [Fact]
+    public void ToRoundTrip_NormalScene_NoWarnings()
+    {
+        const string json = """
+            {
+              "app": "optical-bench", "version": 1,
+              "elements": [
+                { "id": "lens-1", "type": "lens", "pos": [0, 0, 100], "f": 150 },
+                { "id": "mirror-1", "type": "mirror", "pos": [100, 0, 100] }
+              ]
+            }
+            """;
+
+        var (scene, warnings) = SceneJson.LoadWithWarnings(json);
+        Assert.Equal(2, scene.Elements.Count);
+        Assert.Empty(warnings);
+
+        var (again, warnings2) = SceneJson.LoadWithWarnings(SceneJson.Save(scene));
+        Assert.Empty(warnings2);
+        Assert.Equal(scene.Elements.Count, again.Elements.Count);
+        for (int i = 0; i < scene.Elements.Count; i++)
+        {
+            Assert.Equal(scene.Elements[i].Id, again.Elements[i].Id);
+            Assert.Equal(scene.Elements[i].Type, again.Elements[i].Type);
+            Assert.Equal(scene.Elements[i].Pos, again.Elements[i].Pos);
+        }
     }
 }
