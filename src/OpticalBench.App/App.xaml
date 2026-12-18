@@ -13,84 +13,36 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!--
-                P0-4：原来 App.xaml 没有任何 AccentFillColor* 覆盖，对话框主按钮 / 复选框 / 滑块 /
-                选中文本都走系统强调蓝（#4CC2FF / #0067C0），与品牌红 #94070A 并存。
-                这里把 WinUI 的强调色资源统一到品牌色（浅色 #94070A、深色 #E86D60，
-                取值与 Tokens.g.xaml 的 ObColorBrandForeground1 两套主题一致）。
-                影响面：ContentDialog 主按钮、CheckBox 勾选块、ComboBox/ListBox 选中行、
-                滑块与进度条、密码框揭示按钮、文本选中背景、RadioButton / ToggleSwitch 等
-                所有默认"{ThemeResource Accent…}"控件，实机需全量走查。
+                P0-4 强调色统一到品牌色。
+                原来没有任何覆盖，对话框主按钮 / 复选框 / 滑块 / 选中文本都走系统强调蓝（#4CC2FF / #0067C0），
+                与品牌红 #94070A 并存。
+                写法说明（踩过的坑）：XamlControlsResources 把强调色画笔作为**直接资源**放在自己的字典里，
+                优先级压过 App.xaml 的 ResourceDictionary.ThemeDictionaries——放在根 ThemeDictionaries、
+                或合并在它之前 / 之后的字典里都实测无效。必须在根字典用**直接画笔**覆盖，
+                Color 走 {ThemeResource} 才能保留深浅主题切换（实测随 RootGrid.RequestedTheme 重新求值）。
+                另外复选框 / AccentButton 用的是各自的派生键，只覆盖基础键不够。
+                对比度（实测）：深 4.70:1 / 5.66:1，浅 9.15:1 / 10.26:1，均达 AA 正文。
             -->
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <Color x:Key="AccentColor">#94070A</Color>
-                    <Color x:Key="AccentColorLight1">#B5181B</Color>
-                    <Color x:Key="AccentColorLight2">#D74144</Color>
-                    <Color x:Key="AccentColorLight3">#F47B78</Color>
-                    <Color x:Key="AccentColorDark1">#780509</Color>
-                    <Color x:Key="AccentColorDark2">#5C0407</Color>
-                    <Color x:Key="AccentColorDark3">#3F0205</Color>
-                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#A81A1D" />
-                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B83032" />
-                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#E6D6D6" />
-                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#A81A1D" />
-                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#B83032" />
-                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#E0C8C8" />
-                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFF" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <Color x:Key="AccentColor">#E86D60</Color>
-                    <Color x:Key="AccentColorLight1">#F48072</Color>
-                    <Color x:Key="AccentColorLight2">#F9A79C</Color>
-                    <Color x:Key="AccentColorLight3">#FCCFC8</Color>
-                    <Color x:Key="AccentColorDark1">#C44F44</Color>
-                    <Color x:Key="AccentColorDark2">#9A3730</Color>
-                    <Color x:Key="AccentColorDark3">#6E221D</Color>
-                <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#E86D60" />
-                <!--
-                    深色下悬停 / 按下态（Secondary / Tertiary）原先是 #D05B50 / #B8473D，配 #242424 的 on-accent 文字
-                    只有 3.91:1 / 2.96:1（低于 3:1）。这里提亮到 5.00:1 / 4.51:1，代价是三种状态的色差变小。
-                    浅色主题三档本来就达标（9.15 / 7.42 / 5.99:1），未动。
-                -->
-                <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#E07266" />
-                <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#DB675C" />
-                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#5A3A38" />
-                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#E86D60" />
-                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#E86D60" />
-                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#F48072" />
-                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#F9A79C" />
-                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#7A4A46" />
-                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#E86D60" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#242424" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#242424" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Default">
-                    <Color x:Key="AccentColor">#94070A</Color>
-                    <Color x:Key="AccentColorLight1">#B5181B</Color>
-                    <Color x:Key="AccentColorLight2">#D74144</Color>
-                    <Color x:Key="AccentColorLight3">#F47B78</Color>
-                    <Color x:Key="AccentColorDark1">#780509</Color>
-                    <Color x:Key="AccentColorDark2">#5C0407</Color>
-                    <Color x:Key="AccentColorDark3">#3F0205</Color>
-                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#A81A1D" />
-                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B83032" />
-                    <SolidColorBrush x:Key="AccentFillColorDisabledBrush" Color="#E6D6D6" />
-                    <SolidColorBrush x:Key="AccentFillColorSelectedTextBackgroundBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="#A81A1D" />
-                    <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="#B83032" />
-                    <SolidColorBrush x:Key="AccentTextFillColorDisabledBrush" Color="#E0C8C8" />
-                    <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="#94070A" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#FFFFFF" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="AccentTextFillColorSecondaryBrush" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentTextFillColorTertiaryBrush" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentStrokeColorDefaultBrush" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="{ThemeResource ObColorNeutralBackground1}" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="{ThemeResource ObColorNeutralBackground1}" />
+
+            <!-- 控件专用派生键：必须一并覆盖，否则复选框 / 对话框主按钮仍是系统蓝 -->
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="{ThemeResource ObColorNeutralBackground1}" />
+            <!-- AccentButtonStyle = ContentDialog 主按钮 / Accent 按钮 -->
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="{ThemeResource ObColorBrandForeground1}" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="{ThemeResource ObColorBrandForeground2}" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="{ThemeResource ObColorNeutralBackground1}" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{ThemeResource ObColorBrandForeground1}" />
 
             <!-- 字体不是颜色/字号/间距 token，按设计规范 §4 显式声明 -->
             <FontFamily x:Key="ObNumericFont">Bahnschrift</FontFamily>

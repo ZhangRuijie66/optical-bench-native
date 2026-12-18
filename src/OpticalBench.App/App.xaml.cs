@@ -103,6 +103,9 @@ public partial class App : Application
         r["ObPadXXS"] = new Thickness(D("ObSpacingXXS"));
         r["ObPadXS"] = new Thickness(D("ObSpacingXS"));
         r["ObPadSNudge"] = new Thickness(D("ObSpacingSNudge"));
+        // 只留左侧的 nudge：ObPadMNudge 是四边各 10 DIP，用在顶栏工具栏上会把上下也扣掉 20 DIP，
+        // 把按钮挤成 11 DIP（实测：48 − 内边距 8×2 − 上下 10×2 = 11）。见 P0-2。
+        r["ObPadLeftMNudge"] = new Thickness(D("ObSpacingMNudge"), 0, 0, 0);
         r["ObPadS"] = new Thickness(D("ObSpacingS"));
         r["ObPadMNudge"] = new Thickness(D("ObSpacingMNudge"));
         r["ObPadM"] = new Thickness(D("ObSpacingM"));
