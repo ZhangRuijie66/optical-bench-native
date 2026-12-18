@@ -425,12 +425,16 @@ public sealed partial class MainPage : Page
                 for (int dy = -ring; dy <= ring; dy++)
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != ring) continue;
-                    double px = Math.Clamp(x + dx * 75d, -575d, 575d);
-                    double py = Math.Clamp(y + dy * 75d, -375d, 375d);
+                    double px = Math.Clamp(x + dx * 75d, -TableHalfX, TableHalfX);
+                    double py = Math.Clamp(y + dy * 75d, -TableHalfY, TableHalfY);
                     if (!Occupied(px, py)) return new Vector3((float)px, (float)py, 0f);
                 }
         return new Vector3((float)x, (float)y, 0f);
     }
+
+    /// <summary>当前平台底板的可用半宽 / 半深（离板边留 10 mm）。底板改尺寸后拖动 / 步进 / 落位边界自动跟着变。</summary>
+    private double TableHalfX => Math.Max(20d, _scene.Table.SizeX * 0.5 - 10d);
+    private double TableHalfY => Math.Max(20d, _scene.Table.SizeY * 0.5 - 10d);
 
     private void LeftToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -594,6 +598,14 @@ public sealed partial class MainPage : Page
                 minY = MathF.Min(minY, p.Y); maxY = MathF.Max(maxY, p.Y);
                 minZ = MathF.Min(minZ, p.Z); maxZ = MathF.Max(maxZ, p.Z);
             }
+        }
+        // 台面是程序化网格（不在 scene.Meshes 里），但「适应」要看到整块底板 → 把它的矩形也算进包围盒
+        if (scene.Table is { } table)
+        {
+            float hx = table.SizeX * 0.5f, hy = table.SizeY * 0.5f;
+            minX = MathF.Min(minX, -hx); maxX = MathF.Max(maxX, hx);
+            minY = MathF.Min(minY, -hy); maxY = MathF.Max(maxY, hy);
+            minZ = MathF.Min(minZ, -table.Thickness); maxZ = MathF.Max(maxZ, 0f);
         }
         if (float.IsPositiveInfinity(minX)) return (Vector3.Zero, 600f);
         var center = new Vector3((minX + maxX) / 2f, (minY + maxY) / 2f, (minZ + maxZ) / 2f);
@@ -950,8 +962,8 @@ public sealed partial class MainPage : Page
                 double nx = _lockAxis == "y" ? _dragStartPos.X : _dragStartPos.X + raw.X;
                 double ny = _lockAxis == "x" ? _dragStartPos.Y : _dragStartPos.Y + raw.Y;
                 if (_snap) { nx = Snap(nx); ny = Snap(ny); }
-                nx = Math.Clamp(Math.Round(nx, 2), -575d, 575d);
-                ny = Math.Clamp(Math.Round(ny, 2), -375d, 375d);
+                nx = Math.Clamp(Math.Round(nx, 2), -TableHalfX, TableHalfX);
+                ny = Math.Clamp(Math.Round(ny, 2), -TableHalfY, TableHalfY);
 
                 if (_dragIsPart)
                 {
@@ -1252,15 +1264,15 @@ public sealed partial class MainPage : Page
         {
             if (_scene.FindPart(targetId) is not { } part) return;
             part.Pos = new Vector3(
-                (float)Math.Clamp(part.Pos.X + dx, -575d, 575d),
-                (float)Math.Clamp(part.Pos.Y + dy, -375d, 375d),
+                (float)Math.Clamp(part.Pos.X + dx, -TableHalfX, TableHalfX),
+                (float)Math.Clamp(part.Pos.Y + dy, -TableHalfY, TableHalfY),
                 0f);
         }
         else if (_scene.FindById(targetId) is { } el)
         {
             el.Pos = new Vector3(
-                (float)Math.Clamp(el.Pos.X + dx, -575d, 575d),
-                (float)Math.Clamp(el.Pos.Y + dy, -375d, 375d),
+                (float)Math.Clamp(el.Pos.X + dx, -TableHalfX, TableHalfX),
+                (float)Math.Clamp(el.Pos.Y + dy, -TableHalfY, TableHalfY),
                 el.Pos.Z);
         }
     }

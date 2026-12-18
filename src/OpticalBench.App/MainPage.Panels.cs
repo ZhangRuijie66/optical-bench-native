@@ -11,6 +11,7 @@ using OpticalBench.App.Controls;
 using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Model;
+using OpticalBench.Core.Render;
 using OpticalBench.Core.Tracing;
 using OpticalBench.Render;
 using Windows.UI;
@@ -255,11 +256,77 @@ public sealed partial class MainPage
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, (double)App.Current.Resources["ObSpacingS"]),
                 });
+            AddTableSection();
             return;
         }
 
         if (part is not null) BuildPartProps(part);
         else if (el is not null) BuildOpticProps(el);
+    }
+
+    /// <summary>
+    /// 平台底板：长宽可改（300–6000 mm，步进 50）或选常用尺寸。
+    /// 改完台面网格 / 孔阵 / 光束裁剪盒 / 拖动边界 / 对孔格点一起跟着变（隐藏在没有选中时的属性面板里）。
+    /// </summary>
+    private void AddTableSection()
+    {
+        var table = _scene.Table;
+        PropsHost.Children.Add(GroupHeader("平台底板"));
+        AddNumber(PropsHost, "宽 X", table.SizeX, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
+            v => ApplyTableSize(v, _scene.Table.SizeY));
+        AddNumber(PropsHost, "深 Y", table.SizeY, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
+            v => ApplyTableSize(_scene.Table.SizeX, v));
+
+        var presets = new (string Label, double W, double H)[]
+        {
+            ("600×400", 600, 400), ("900×600", 900, 600), ("1200×800", 1200, 800),
+            ("1500×1000", 1500, 1000), ("1800×1200", 1800, 1200), ("2400×1200", 2400, 1200),
+        };
+        for (int row = 0; row < 2; row++)
+        {
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            for (int i = row * 3; i < row * 3 + 3 && i < presets.Length; i++)
+            {
+                var p = presets[i];
+                var b = new Button
+                {
+                    Content = p.Label,
+                    FontSize = (double)App.Current.Resources["ObFontSizeBase300"],
+                    Padding = new Thickness(6, 2, 6, 2),
+                    MinHeight = 0,
+                };
+                AutomationProperties.SetName(b, $"平台底板预设 {p.Label}");
+                b.Click += (_, _) => ApplyTableSize(p.W, p.H);
+                strip.Children.Add(b);
+            }
+            PropsHost.Children.Add(strip);
+        }
+
+        NoteLine($"孔距 {table.HolePitch:0} mm、板厚 {table.Thickness:0.#} mm；孔阵随尺寸居中铺满（四边各留半个孔距），对孔格点同步变化");
+        NoteLine("取消选中（Esc）时在这里改平台尺寸；改完相机会自动适应新板面");
+    }
+
+    /// <summary>改平台底板长宽：更新规格 → 挪回越界散件 → 全量刷新 → 相机适应。</summary>
+    private void ApplyTableSize(double w, double h)
+    {
+        var old = _scene.Table;
+        var next = old.WithSize(w, h);
+        if (next.SizeX == old.SizeX && next.SizeY == old.SizeY) return;
+        _scene.Table = next;
+
+        // 缩小时把独立摆在桌面上的（根零件 / 未装光学件）挪回板内
+        float hx = (float)Math.Max(10d, next.SizeX * 0.5 - 10d), hy = (float)Math.Max(10d, next.SizeY * 0.5 - 10d);
+        foreach (var p in _scene.Parts)
+            if (p.ParentId is null)
+                p.Pos = new Vector3(Math.Clamp(p.Pos.X, -hx, hx), Math.Clamp(p.Pos.Y, -hy, hy), p.Pos.Z);
+        foreach (var e in _scene.Elements)
+            if (e.MountPartId is null)
+                e.Pos = new Vector3(Math.Clamp(e.Pos.X, -hx, hx), Math.Clamp(e.Pos.Y, -hy, hy), e.Pos.Z);
+
+        _statusExtra = $"平台底板改成 {next.SizeX:0}×{next.SizeY:0} mm（孔距 {next.HolePitch:0} mm）";
+        Refresh(true);
+        FitView();
+        UpdateStatus();
     }
 
     private void BuildPartProps(Part part)
@@ -308,13 +375,13 @@ public sealed partial class MainPage
         if (part.ParentId is null)
         {
             PropsHost.Children.Add(GroupHeader("桌面位置"));
-            AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -575, 575, v =>
+            AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
             {
                 part.Pos = new Vector3((float)v, part.Pos.Y, 0f);
                 RealignFixedClamps();
                 Refresh(false);
             });
-            AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -375, 375, v =>
+            AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
                 part.Pos = new Vector3(part.Pos.X, (float)v, 0f);
                 RealignFixedClamps();
@@ -576,12 +643,12 @@ public sealed partial class MainPage
         PropsHost.Children.Add(GroupHeader("位姿"));
         if (el.MountPartId is null)
         {
-            AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -575, 575, v =>
+            AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
             {
                 el.Pos = new Vector3((float)v, el.Pos.Y, el.Pos.Z);
                 Refresh(false);
             });
-            AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -375, 375, v =>
+            AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
                 el.Pos = new Vector3(el.Pos.X, (float)v, el.Pos.Z);
                 Refresh(false);

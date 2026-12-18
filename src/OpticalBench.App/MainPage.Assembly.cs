@@ -30,7 +30,7 @@ public sealed partial class MainPage
 
         var axis = AssemblyResolver.Resolve(_scene).Part(clamp.Id)?.Axis ?? Vector3.Zero;
         if (screw.GetBool("fixed", false)) ClampRig.BeginUnload(clamp, screw);
-        else ClampRig.BeginFix(clamp, screw, axis);
+        else ClampRig.BeginFix(clamp, screw, axis, _scene.Table);
 
         if (!ClampRig.IsAnimating(screw))
         {
@@ -90,7 +90,7 @@ public sealed partial class MainPage
             if (screw is null || !screw.GetBool("fixed", false)) continue;
             var state = resolved.Part(clamp.Id);
             if (state is null) continue;
-            ClampRig.Realign(clamp, screw, state.Axis);
+            ClampRig.Realign(clamp, screw, state.Axis, _scene.Table);
         }
     }
 

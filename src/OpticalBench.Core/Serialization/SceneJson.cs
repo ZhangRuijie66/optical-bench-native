@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Model;
+using OpticalBench.Core.Render;
 
 namespace OpticalBench.Core.Serialization;
 
@@ -39,6 +40,15 @@ public static class SceneJson
             writer.WriteStartObject();
             writer.WriteString("app", "optical-bench");
             writer.WriteNumber("version", 1);
+
+            // 平台底板规格（可选，旧档没有 → 用默认 1200×800）
+            writer.WriteStartObject("table");
+            writer.WriteNumber("sizeX", scene.Table.SizeX);
+            writer.WriteNumber("sizeY", scene.Table.SizeY);
+            writer.WriteNumber("thickness", scene.Table.Thickness);
+            writer.WriteNumber("holePitch", scene.Table.HolePitch);
+            writer.WriteNumber("holeDiameter", scene.Table.HoleDiameter);
+            writer.WriteEndObject();
 
             if (scene.Parts.Count > 0)
             {
@@ -148,6 +158,21 @@ public static class SceneJson
                 throw new FormatException("存档格式不正确：elements 必须是数组");
 
             var scene = new Scene();
+
+            // 平台底板规格（可选）：没写就保持默认 1200×800。
+            if (root.TryGetProperty("table", out var tableEl) && tableEl.ValueKind == JsonValueKind.Object)
+            {
+                var d = TableSpec.Default;
+                scene.Table = d.WithSize(
+                        DoubleOrNull(tableEl, "sizeX") ?? d.SizeX,
+                        DoubleOrNull(tableEl, "sizeY") ?? d.SizeY)
+                    with
+                    {
+                        Thickness = (float)(DoubleOrNull(tableEl, "thickness") ?? d.Thickness),
+                        HolePitch = (float)(DoubleOrNull(tableEl, "holePitch") ?? d.HolePitch),
+                        HoleDiameter = (float)(DoubleOrNull(tableEl, "holeDiameter") ?? d.HoleDiameter),
+                    };
+            }
 
             // 零件（可选）：新模型才有；旧存档没有这个数组，保持旧模型原样，由调用方决定是否转换。
             if (root.TryGetProperty("parts", out var partsArray) &&

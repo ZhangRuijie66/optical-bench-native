@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using OpticalBench.Core.Model;
+using OpticalBench.Core.Render;
 
 namespace OpticalBench.Core.Assembly;
 
@@ -46,7 +47,7 @@ public static class ClampRig
     }
 
     /// <summary>已拧紧时随装配体移动重新对齐最近孔位（网站 syncForkToBase）。</summary>
-    public static void Realign(Part clamp, Part? screw, Vector3 axisCenter)
+    public static void Realign(Part clamp, Part? screw, Vector3 axisCenter, TableSpec? table = null)
     {
         ArgumentNullException.ThrowIfNull(clamp);
         EnsureState(clamp, screw);
@@ -55,7 +56,7 @@ public static class ClampRig
         if (GetAnim(screw) is not null) return;
 
         var state = ReadState(clamp, screw);
-        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR);
+        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR, table);
         if (hole is null) return;
         var (rMin, rMax) = ForkClamp.SlotRange;
         double r = Math.Max(rMin, Math.Min(rMax, hole.ScrewR));
@@ -92,7 +93,7 @@ public static class ClampRig
     }
 
     /// <summary>点「拧上」：压块转到最近孔位，螺丝沿槽滑到位后旋转拧入。</summary>
-    public static void BeginFix(Part clamp, Part screw, Vector3 axisCenter)
+    public static void BeginFix(Part clamp, Part screw, Vector3 axisCenter, TableSpec? table = null)
     {
         ArgumentNullException.ThrowIfNull(clamp);
         ArgumentNullException.ThrowIfNull(screw);
@@ -100,7 +101,7 @@ public static class ClampRig
         if (GetAnim(screw) is not null) return;
 
         var state = ReadState(clamp, screw);
-        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR);
+        var hole = ForkClamp.NearestHoleInSlot(axisCenter, state.AngleDeg, state.ScrewR, table);
         if (hole is null) return;
 
         var (rMin, rMax) = ForkClamp.SlotRange;

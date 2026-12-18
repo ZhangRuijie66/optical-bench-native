@@ -155,6 +155,23 @@ public sealed record TableSpec(float SizeX, float SizeY, float Thickness, float 
 {
     /// <summary>1200×800 mm 面包板，25 mm 孔距，M6 孔。</summary>
     public static TableSpec Default { get; } = new(1200f, 800f, 12.7f, 25f, 6.5f);
+
+    /// <summary>底板尺寸下限 / 上限（mm）。</summary>
+    public const float MinSize = 300f;
+    public const float MaxSize = 6000f;
+
+    /// <summary>
+    /// 只改底板的长宽（板厚 / 孔距 / 孔径不变），尺寸钳在 [<see cref="MinSize"/>, <see cref="MaxSize"/>] mm。
+    /// 孔阵（25 mm 孔距、四边各留半个孔距）随尺寸自动居中铺满。
+    /// </summary>
+    public TableSpec WithSize(double sizeX, double sizeY) => this with
+    {
+        SizeX = (float)Math.Clamp(sizeX, MinSize, MaxSize),
+        SizeY = (float)Math.Clamp(sizeY, MinSize, MaxSize),
+    };
+
+    public double HalfWidth => SizeX * 0.5d;
+    public double HalfDepth => SizeY * 0.5d;
 }
 
 /// <summary>轨道相机状态（角度单位：度）。</summary>

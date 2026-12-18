@@ -21,22 +21,23 @@ public static class BeamMeshes
     private const float IntensityCutoff = 1e-3f;
 
     /// <summary>
-    /// 台面包围盒（1200×800 mm 默认台面）外扩 60 mm 的裁剪盒：
-    /// X∈[-660, 660]、Y∈[-460, 460]、Z∈[-60, 700]。超出的逃逸段被截断。
+    /// 台面包围盒外扩 60 mm 的裁剪盒（随台面尺寸走：默认 1200×800 → X∈[-660,660]、Y∈[-460,460]；
+    /// Z∈[-60, 700] 固定）。超出的逃逸段被截断。
     /// </summary>
-    private static readonly Vector3 ClipMin = new(-660f, -460f, -60f);
-    private static readonly Vector3 ClipMax = new(660f, 460f, 700f);
-
+    private static (Vector3 Min, Vector3 Max) ClipBox(TableSpec table) =>
+        (new Vector3(-table.SizeX * 0.5f - 60f, -table.SizeY * 0.5f - 60f, -60f),
+         new Vector3(table.SizeX * 0.5f + 60f, table.SizeY * 0.5f + 60f, 700f));
     /// <summary>
     /// 把一帧的所有光束放样为锥台管网格：每条 beam 的每个相邻截面段各出一个
     /// <see cref="MeshPart"/>（按该段平均强度决定不透明度，逐段变暗）。
     /// <paramref name="isDark"/> 深色主题下渲染层用**加法混合**，同样的不透明度会明显更亮
     /// （实测会把透镜、光屏冲白），因此深色主题把不透明度整体乘 0.55；浅色主题是普通混合，保持原值。
     /// </summary>
-    public static IReadOnlyList<MeshPart> Build(IReadOnlyList<Beam> beams, bool isDark)
+    public static IReadOnlyList<MeshPart> Build(IReadOnlyList<Beam> beams, bool isDark, TableSpec? table = null)
     {
         ArgumentNullException.ThrowIfNull(beams);
         var result = new List<MeshPart>();
+        var (clipMin, clipMax) = ClipBox(table ?? TableSpec.Default);
 
         foreach (var beam in beams)
         {
@@ -53,7 +54,7 @@ public static class BeamMeshes
                 if (a.Intensity < IntensityCutoff && b.Intensity < IntensityCutoff) continue;
 
                 // 裁剪到台面外扩盒：完全在盒外则丢弃；跨盒则在出盒处线性插值出新截面。
-                if (!ClipSegment(ref a, ref b)) continue;
+                if (!ClipSegment(ref a, ref b, clipMin, clipMax)) continue;
 
                 var part = BuildFrustum(a, b, beam.Color, isDark);
                 if (part is not null) result.Add(part);
@@ -77,24 +78,24 @@ public static class BeamMeshes
     // 裁剪：台面包围盒外扩 60 mm
     // ============================================================================================
 
-    private static bool InBox(Vector3 p) =>
-        p.X >= ClipMin.X && p.X <= ClipMax.X &&
-        p.Y >= ClipMin.Y && p.Y <= ClipMax.Y &&
-        p.Z >= ClipMin.Z && p.Z <= ClipMax.Z;
+    private static bool InBox(Vector3 p, Vector3 lo, Vector3 hi) =>
+        p.X >= lo.X && p.X <= hi.X &&
+        p.Y >= lo.Y && p.Y <= hi.Y &&
+        p.Z >= lo.Z && p.Z <= hi.Z;
 
     /// <summary>
     /// 把截面段 a→b 裁到裁剪盒。返回 false 表示该段没有留在盒内的部分。
     /// 若某端在盒外，就沿 a→b 求出出盒处参数 t，并在线性插值出新的截面（圆心、半径、强度同一 t 插值）后截断。
     /// </summary>
-    private static bool ClipSegment(ref BeamSection a, ref BeamSection b)
+    private static bool ClipSegment(ref BeamSection a, ref BeamSection b, Vector3 lo, Vector3 hi)
     {
-        bool aIn = InBox(a.Center), bIn = InBox(b.Center);
+        bool aIn = InBox(a.Center, lo, hi), bIn = InBox(b.Center, lo, hi);
         if (aIn && bIn) return true;
 
         if (aIn && !bIn)
         {
             // a 在内、b 在外：求出盒参数 t，把 b 截到出盒处。
-            if (TryRayExit(a.Center, b.Center, out float t))
+            if (TryRayExit(a.Center, b.Center, out float t, lo, hi))
             {
                 b = LerpSection(a, b, t);
                 return true;
@@ -105,7 +106,7 @@ public static class BeamMeshes
         if (!aIn && bIn)
         {
             // a 在外、b 在内：从 b 反向求出盒参数 u（相对 b→a），把 a 截到入盒处。
-            if (TryRayExit(b.Center, a.Center, out float u))
+            if (TryRayExit(b.Center, a.Center, out float u, lo, hi))
             {
                 a = LerpSection(b, a, u);
                 return true;
@@ -114,7 +115,7 @@ public static class BeamMeshes
         }
 
         // 两端都在盒外：看线段是否穿过盒子，穿过则取区间 [t0, t1] 的插值截面。
-        if (TryIntersectBox(a.Center, b.Center, out float t0, out float t1))
+        if (TryIntersectBox(a.Center, b.Center, out float t0, out float t1, lo, hi))
         {
             var na = LerpSection(a, b, t0);
             var nb = LerpSection(a, b, t1);
@@ -125,7 +126,7 @@ public static class BeamMeshes
     }
 
     /// <summary>从盒内点 inside 沿方向 toward 出盒；返回出盒处的参数 t ∈ (0,1]（相对 inside→toward）。</summary>
-    private static bool TryRayExit(Vector3 inside, Vector3 toward, out float t)
+    private static bool TryRayExit(Vector3 inside, Vector3 toward, out float t, Vector3 lo, Vector3 hi)
     {
         t = 1f;
         var d = toward - inside;
@@ -133,10 +134,10 @@ public static class BeamMeshes
         {
             float o = axis == 0 ? inside.X : axis == 1 ? inside.Y : inside.Z;
             float dd = axis == 0 ? d.X : axis == 1 ? d.Y : d.Z;
-            float lo = axis == 0 ? ClipMin.X : axis == 1 ? ClipMin.Y : ClipMin.Z;
-            float hi = axis == 0 ? ClipMax.X : axis == 1 ? ClipMax.Y : ClipMax.Z;
+            float loA = axis == 0 ? lo.X : axis == 1 ? lo.Y : lo.Z;
+            float hiA = axis == 0 ? hi.X : axis == 1 ? hi.Y : hi.Z;
             if (MathF.Abs(dd) < 1e-12f) continue;
-            float bound = dd > 0 ? hi : lo;
+            float bound = dd > 0 ? hiA : loA;
             float tt = (bound - o) / dd;
             if (tt < t) t = tt;
         }
@@ -145,7 +146,7 @@ public static class BeamMeshes
     }
 
     /// <summary>线段 a→b 与轴对齐盒求交（slab 法），返回参数区间 [t0,t1] ∩ [0,1]；无交返回 false。</summary>
-    private static bool TryIntersectBox(Vector3 a, Vector3 b, out float t0, out float t1)
+    private static bool TryIntersectBox(Vector3 a, Vector3 b, out float t0, out float t1, Vector3 lo, Vector3 hi)
     {
         t0 = 0f; t1 = 1f;
         var d = b - a;
@@ -153,15 +154,15 @@ public static class BeamMeshes
         {
             float o = axis == 0 ? a.X : axis == 1 ? a.Y : a.Z;
             float dd = axis == 0 ? d.X : axis == 1 ? d.Y : d.Z;
-            float lo = axis == 0 ? ClipMin.X : axis == 1 ? ClipMin.Y : ClipMin.Z;
-            float hi = axis == 0 ? ClipMax.X : axis == 1 ? ClipMax.Y : ClipMax.Z;
+            float loA = axis == 0 ? lo.X : axis == 1 ? lo.Y : lo.Z;
+            float hiA = axis == 0 ? hi.X : axis == 1 ? hi.Y : hi.Z;
             if (MathF.Abs(dd) < 1e-12f)
             {
-                if (o < lo || o > hi) return false;
+                if (o < loA || o > hiA) return false;
                 continue;
             }
-            float ta = (lo - o) / dd;
-            float tb = (hi - o) / dd;
+            float ta = (loA - o) / dd;
+            float tb = (hiA - o) / dd;
             if (ta > tb) (ta, tb) = (tb, ta);
             if (ta > t0) t0 = ta;
             if (tb < t1) t1 = tb;

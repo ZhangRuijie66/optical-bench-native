@@ -1,4 +1,5 @@
 using System.Text;
+using OpticalBench.Core.Render;
 
 namespace OpticalBench.Core.Model;
 
@@ -18,6 +19,12 @@ public sealed class Scene
     /// 零件与元件分开摆放，靠 <see cref="Part.ParentId"/> 与 <see cref="OpticalElement.MountPartId"/> 组装。
     /// </summary>
     public List<Part> Parts { get; set; } = [];
+
+    /// <summary>
+    /// 平台底板规格（长、宽、板厚、孔距、孔径）。默认 1200×800 标准面包板；
+    /// 可在属性面板里改大小 —— 台面网格、孔阵、光束裁剪盒、拖动边界都跟着它走。
+    /// </summary>
+    public TableSpec Table { get; set; } = TableSpec.Default;
 
     /// <summary>光源（laser/collimated/point/diverging）。</summary>
     public IEnumerable<OpticalElement> Sources => Elements.Where(e => IsSource(e.Type));

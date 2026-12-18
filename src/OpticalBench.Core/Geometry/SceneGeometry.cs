@@ -55,7 +55,7 @@ public static class SceneGeometry
 
         var result = new RenderScene
         {
-            Table = TableSpec.Default,
+            Table = scene.Table,
             SelectedTag = null,
             ShowIncidentRays = options.ShowIncidentRays,
             ShowEmissionRays = options.ShowEmissionRays,
@@ -153,7 +153,7 @@ public static class SceneGeometry
                     visibleBeams.Add(beam);
             }
             if (visibleBeams.Count > 0)
-                result.Meshes.AddRange(BeamMeshes.Build(visibleBeams, options.IsDark));
+                result.Meshes.AddRange(BeamMeshes.Build(visibleBeams, options.IsDark, scene.Table));
         }
 
         return result;
