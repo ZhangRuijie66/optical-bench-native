@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   发布「光学平台」自包含便携版（免安装、无需 .NET 运行时与 Windows App SDK 框架包）。
 
@@ -49,10 +49,10 @@ $size = (Get-ChildItem -Recurse -File $out | Measure-Object Length -Sum)
 Write-Host ("==> 完成：{0} 个文件，{1:N1} MB" -f $size.Count, ($size.Sum / 1MB))
 
 if ($Zip) {
-    $zip = Join-Path $root 'publish\OpticalBench-win-x64.zip'
-    if (Test-Path $zip) { Remove-Item -Force $zip }
-    Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
-    Write-Host ("==> 已打包：{0}（{1:N1} MB）" -f $zip, ((Get-Item $zip).Length / 1MB))
+    $zipPath = Join-Path $root 'publish\OpticalBench-win-x64.zip'
+    if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+    Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    Write-Host ("==> 已打包：{0}（{1:N1} MB）" -f $zipPath, ((Get-Item $zipPath).Length / 1MB))
 }
 
 if ($CreateShortcut) {
