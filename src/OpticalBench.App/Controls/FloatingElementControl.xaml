@@ -7,29 +7,8 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- 单个元件的浮动控制条：未选中=chip；选中=六自由度面板 -->
+    <!-- 单个元件的浮动控制条：只在选中时出现（六自由度步进面板）；未选中不显示任何浮框 -->
     <Grid x:Name="Root" HorizontalAlignment="Left" VerticalAlignment="Top">
-
-        <Border x:Name="Chip"
-                Background="{ThemeResource ObNeutralBackground1}"
-                BorderBrush="{ThemeResource ObNeutralStroke1}"
-                BorderThickness="{StaticResource ObBorderAll}"
-                CornerRadius="{StaticResource ObCornerPill}"
-                Padding="{StaticResource ObPadXS}"
-                Translation="0,0,16">
-            <Border.Shadow>
-                <ThemeShadow />
-            </Border.Shadow>
-            <StackPanel Orientation="Horizontal" Spacing="{StaticResource ObSpacingXS}">
-                <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{ThemeResource ObBrandForeground1}" VerticalAlignment="Center" />
-                <TextBlock x:Name="NameText" MaxWidth="104" FontSize="{ThemeResource ObFontSizeBase200}"
-                           Foreground="{ThemeResource ObNeutralForeground2}"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                <Button x:Name="SelectButton" Content="选中" MinWidth="44"
-                        Height="{StaticResource ObHeightRow}" Padding="{StaticResource ObPadXS}"
-                        FontSize="{ThemeResource ObFontSizeBase200}" />
-            </StackPanel>
-        </Border>
 
         <Border x:Name="Panel" Visibility="Collapsed" Width="{StaticResource ObHudWidth}"
                 Background="{ThemeResource ObNeutralBackground1}"

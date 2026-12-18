@@ -15,7 +15,7 @@ using Windows.UI.Text;
 namespace OpticalBench.App.Controls;
 
 /// <summary>
-/// 元件浮动控制条。chip 形态用于未选中；选中后展开六自由度步进面板。
+/// 元件浮动控制条：只在元件被选中时出现（六自由度步进面板）；未选中不再显示「选中」胶囊。
 /// 步进：常态 1，Shift 0.1；RepeatButton 原生 380 ms 首次延迟 + 70 ms 连续。
 /// </summary>
 public sealed partial class FloatingElementControl : UserControl
@@ -36,16 +36,12 @@ public sealed partial class FloatingElementControl : UserControl
     public FloatingElementControl()
     {
         InitializeComponent();
-        SelectButton.Click += (_, _) => SelectRequested?.Invoke(ElementId);
         DeselectButton.Click += (_, _) => DeselectRequested?.Invoke(ElementId);
-        Chip.PointerEntered += (_, _) => NameText.Visibility = Visibility.Visible;
-        Chip.PointerExited += (_, _) => NameText.Visibility = Visibility.Collapsed;
         BuildRows();
     }
 
     public string ElementId { get; set; } = string.Empty;
 
-    public event Action<string>? SelectRequested;
     public event Action<string>? DeselectRequested;
 
     /// <summary>key 为 DOFS 的 Key（如 pos.x / yaw），delta 为 ±1，fine 表示 Shift 精调 0.1。</summary>
@@ -56,18 +52,12 @@ public sealed partial class FloatingElementControl : UserControl
 
     public void SetSelected(bool selected)
     {
-        Chip.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
         Panel.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    public void SetDot(Brush brush) => Dot.Fill = brush;
-
     public void SetName(string name)
     {
-        NameText.Text = name;
         PanelName.Text = name;
-        ToolTipService.SetToolTip(Chip, $"{name}（点击选中）");
-        ToolTipService.SetToolTip(SelectButton, "选中该元件");
         ToolTipService.SetToolTip(DeselectButton, "取消选中（Esc）");
     }
 

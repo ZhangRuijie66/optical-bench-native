@@ -362,7 +362,6 @@ public sealed partial class MainPage
         if (key is "wavelength" or "emWL")
         {
             RebuildElementList();
-            if (_huds.TryGetValue(el.Id, out var hud)) hud.SetDot(DotBrush(el));
             if (_colorBox is not null)
             {
                 string hex = el.GetString("color", string.Empty);

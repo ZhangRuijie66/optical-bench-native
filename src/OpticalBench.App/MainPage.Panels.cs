@@ -1129,7 +1129,6 @@ public sealed partial class MainPage
             if (!_huds.TryGetValue(el.Id, out var hud))
             {
                 hud = new FloatingElementControl { ElementId = el.Id };
-                hud.SelectRequested += id => Select(id);
                 hud.DeselectRequested += id => { if (_selectedId == id) Select(null); };
                 hud.StepRequested += (id, key, delta, fine) => Step(id, key, delta, fine);
                 hud.HoldChanged += holding =>
@@ -1141,7 +1140,6 @@ public sealed partial class MainPage
                 _huds[el.Id] = hud;
             }
             hud.SetName(el.Name);
-            hud.SetDot(DotBrush(el));
         }
     }
 
@@ -1165,7 +1163,8 @@ public sealed partial class MainPage
         {
             bool selected = kv.Key == _selectedId;
             kv.Value.SetSelected(selected);
-            kv.Value.Visibility = _showHud ? Visibility.Visible : Visibility.Collapsed;
+            // 只有选中的元件才有浮动面板（未选中的「选中」胶囊已去掉）
+            kv.Value.Visibility = _showHud && selected ? Visibility.Visible : Visibility.Collapsed;
             Canvas.SetZIndex(kv.Value, selected ? 2 : 1);
         }
     }

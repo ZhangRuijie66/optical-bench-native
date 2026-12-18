@@ -93,7 +93,7 @@
                     <CheckBox x:Name="ToggleRays" Style="{StaticResource ObToolToggle}" Content="光线" IsChecked="False" Click="Toggle_Click"
                               ToolTipService.ToolTip="叠加显示光线（默认关）" />
                     <CheckBox x:Name="ToggleHud" Style="{StaticResource ObToolToggle}" Content="浮动条" IsChecked="True" Click="Toggle_Click"
-                              ToolTipService.ToolTip="在每个元件上方显示浮动控制条（选中/取消选中 + 六个自由度步进）" />
+                              ToolTipService.ToolTip="选中元件后在其上方显示六自由度浮动控制条（取消选中后收起）" />
                     <CheckBox x:Name="ToggleSnap" Style="{StaticResource ObToolToggle}" Content="吸附" IsChecked="True" Click="Toggle_Click"
                               ToolTipService.ToolTip="拖拽时靠近 25 mm 安装孔自动吸附" />
                     <CheckBox x:Name="ToggleInset" Style="{StaticResource ObToolToggle}" Content="取景窗" IsChecked="True" Click="Toggle_Click"
