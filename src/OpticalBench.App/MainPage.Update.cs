@@ -219,25 +219,33 @@ public sealed partial class MainPage
             return $"当前是开发构建（{appDir}），不自动覆盖。\n更新包已下载到：{zipPath}";
 
         string script = Path.Combine(UpdateCacheDir, "apply-update.ps1");
+        string log = Path.Combine(UpdateCacheDir, "apply-update.log");
+        static string Q(string s) => s.Replace("'", "''");
         string body = string.Join("\n", new[]
         {
             "$ErrorActionPreference = 'Stop'",
-            $"$zip = '{zipPath.Replace("'", "''")}'",
-            $"$dir = '{appDir.Replace("'", "''")}'",
-            $"$waitPid = {Environment.ProcessId}",
-            "try { Wait-Process -Id $waitPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
-            "Start-Sleep -Milliseconds 800",
-            "Expand-Archive -Path $zip -DestinationPath $dir -Force",
-            "Start-Process -FilePath (Join-Path $dir 'OpticalBench.App.exe')",
+            $"$log = '{Q(log)}'",
+            "try {",
+            "  \"start $(Get-Date -Format o) pid=$PID\" | Out-File -Encoding utf8 -Append -FilePath $log",
+            $"  $zip = '{Q(zipPath)}'",
+            $"  $dir = '{Q(appDir)}'",
+            $"  $waitPid = {Environment.ProcessId}",
+            "  try { Wait-Process -Id $waitPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
+            "  Start-Sleep -Milliseconds 800",
+            "  Expand-Archive -Path $zip -DestinationPath $dir -Force",
+            "  Start-Process -FilePath (Join-Path $dir 'OpticalBench.App.exe')",
+            "  \"done $(Get-Date -Format o)\" | Out-File -Encoding utf8 -Append -FilePath $log",
+            "} catch { \"ERR: $_\" | Out-File -Encoding utf8 -Append -FilePath $log }",
         });
         // powershell.exe（5.1）对无 BOM 的 UTF-8 会按 ANSI 解码 → 中文路径乱码；必须带 BOM。
         File.WriteAllText(script, body, new System.Text.UTF8Encoding(true));
 
-        Process.Start(new ProcessStartInfo("powershell.exe",
-            $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"")
+        Process.Start(new ProcessStartInfo
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"",
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
         });
         Application.Current.Exit();
         return null;
