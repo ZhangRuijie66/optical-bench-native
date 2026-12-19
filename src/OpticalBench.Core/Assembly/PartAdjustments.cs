@@ -51,6 +51,12 @@ public static class PartAdjustments
     public const double FocusRangeMm = 8d;
     public const double FocusStepMm = 0.05d;
 
+    // 五轴调整架（K5X1 / KC5X1）的 Z 轴向平移：量程按 Thorlabs 规格表，步长取 0.1 mm。
+    // KC5X1：Z Adjustment ±3.0 mm (318 µm/rev)；K5X1：Z Travel ±3.2 mm（±0.13"，318 µm/rev）。
+    public const double KC5X1ZRangeMm = 3d;
+    public const double K5X1ZRangeMm = 3.2d;
+    public const double FiveAxisZStepMm = 0.1d;
+
     private static readonly AdjustmentDef[] None = [];
 
     private static readonly AdjustmentDef[] Kinematic =
@@ -58,6 +64,19 @@ public static class PartAdjustments
         new("pitch", "俯仰螺丝", "adjPitch", -KinematicRangeDeg, KinematicRangeDeg, KinematicStepDeg, "°"),
         new("yaw", "偏摆螺丝", "adjYaw", -KinematicRangeDeg, KinematicRangeDeg, KinematicStepDeg, "°"),
     ];
+
+    /// <summary>
+    /// 五轴调整架：在俯仰 / 偏摆之外再加一个 Z 轴向平移（角色 "z"）。
+    /// 参数名沿用现有的轴向参数 <c>adjAxial</c>（与套管的 <c>focus</c> 角色共用同一键名，但两个角色互不重叠）。
+    /// </summary>
+    private static AdjustmentDef[] FiveAxis(double zRange) =>
+    [
+        .. Kinematic,
+        new("z", "Z 轴向平移", "adjAxial", -zRange, zRange, FiveAxisZStepMm, "mm"),
+    ];
+
+    private static readonly AdjustmentDef[] FiveAxisK5X1 = FiveAxis(K5X1ZRangeMm);
+    private static readonly AdjustmentDef[] FiveAxisKC5X1 = FiveAxis(KC5X1ZRangeMm);
 
     private static readonly AdjustmentDef[] Focus =
     [
@@ -92,6 +111,9 @@ public static class PartAdjustments
         {
             case PartKind.Mount:
                 if (!MountSpecs.TryGet(modelKey, out var spec)) return None;
+                // 五轴调整架（K5X1 / KC5X1）：俯仰 / 偏摆 + Z 轴向平移（Style 仍是 "km"，要在 style 分派之前拦住）。
+                if (MountSpecs.IsFiveAxis(spec))
+                    return spec.Key == "K5X1" ? FiveAxisK5X1 : FiveAxisKC5X1;
                 return spec.Style switch
                 {
                     "km" or "kcb1" => Kinematic,

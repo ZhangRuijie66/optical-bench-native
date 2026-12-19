@@ -310,7 +310,9 @@ public sealed partial class MainPage : Page
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
         };
-        ToolTipService.SetToolTip(tile, $"{item.Label}\n单击放到桌面空位 · 或拖到桌面指定位置");
+        ToolTipService.SetToolTip(tile, MountSpecs.IsInsertKey(item.Key)
+            ? $"{item.Label}\n滤光片插片：拖到 {MountSpecs.InsertHostKey} 立方体上装配（不能单独摆在桌面）"
+            : $"{item.Label}\n单击放到桌面空位 · 或拖到桌面指定位置");
         AutomationProperties.SetName(tile, item.Label);
         tile.Click += (_, _) =>
         {
@@ -474,6 +476,15 @@ public sealed partial class MainPage : Page
         {
             var item = PartLibrary.Catalog.FirstOrDefault(i => string.Equals(i.Key, key, StringComparison.Ordinal));
             if (item is null) return;
+
+            // 插片（DFM1T3）只能插进 C4W 立方体：落点不是立方体（单击瓦片 → attachTo 为 null；
+            // 拖到空桌面上也一样）时拒绝放到桌面，并给出中文原因（不新建零件、不改场景）。
+            if (attachTo is null && MountSpecs.IsInsertKey(key))
+            {
+                _statusExtra = $"{key} 是滤光片插片，需要装到 {MountSpecs.InsertHostKey} 立方体里";
+                UpdateStatus();
+                return;
+            }
 
             Vector3 pos = worldPos ?? FreeSpot();
             string newId;
