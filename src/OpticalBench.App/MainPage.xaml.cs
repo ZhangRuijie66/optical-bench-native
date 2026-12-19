@@ -637,7 +637,7 @@ public sealed partial class MainPage : Page
         var corner = (CornerRadius)App.Current.Resources["ObCornerMedium"];
         var border = (Thickness)App.Current.Resources["ObBorderAll"];
         var stroke = (Brush)App.Current.Resources["ObNeutralStroke1"];
-        foreach (var b in new[] { PortalButton, SaveButton, LoadButton, ClearButton })
+        foreach (var b in new[] { PortalButton, SaveButton, UndoButton, RedoButton, LoadButton, ClearButton })
         {
             b.Height = height;
             b.FontSize = fontSize;
@@ -661,9 +661,13 @@ public sealed partial class MainPage : Page
         // ObToolToggle 无此问题：MinWidth=0 / VerticalAlignment 是字面量，FontSize 来自编译期 token。
 
         SaveButton.Foreground = TBrush("ObNeutralForeground1");
+        UndoButton.Foreground = TBrush("ObNeutralForeground1");
+        RedoButton.Foreground = TBrush("ObNeutralForeground1");
         LoadButton.Foreground = TBrush("ObNeutralForeground1");
         ClearButton.Foreground = TBrush("ObBrandForeground1");
         SaveButton.Background = TBrush("ObNeutralBackground1");
+        UndoButton.Background = TBrush("ObNeutralBackground1");
+        RedoButton.Background = TBrush("ObNeutralBackground1");
         LoadButton.Background = TBrush("ObNeutralBackground1");
         ClearButton.Background = TBrush("ObNeutralBackground1");
     }

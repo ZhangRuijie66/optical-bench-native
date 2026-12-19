@@ -70,6 +70,16 @@
                     <Button x:Name="SaveButton" Content="保存" Style="{StaticResource ObToolButton}"
                             ToolTipService.ToolTip="保存到当前项目（Ctrl+S）" Click="SaveButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
+                    <Button x:Name="UndoButton" Content="撤销" Style="{StaticResource ObToolButton}"
+                            AutomationProperties.AutomationId="UndoButton"
+                            ToolTipService.ToolTip="撤销上一步（Ctrl+Z）" Click="UndoButton_Click"
+                            IsEnabled="False"
+                            PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
+                    <Button x:Name="RedoButton" Content="重做" Style="{StaticResource ObToolButton}"
+                            AutomationProperties.AutomationId="RedoButton"
+                            ToolTipService.ToolTip="重做（Ctrl+Y / Ctrl+Shift+Z）" Click="RedoButton_Click"
+                            IsEnabled="False"
+                            PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
                     <Button x:Name="LoadButton" Content="导入…" Style="{StaticResource ObToolButton}"
                             ToolTipService.ToolTip="把存档 JSON 导入为新项目（Ctrl+O）" Click="LoadButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
