@@ -12,7 +12,7 @@ namespace OpticalBench.Core.Assembly;
 /// <param name="Axis">竖直轴线的世界 XY（Z 恒为 0；接杆 / 套筒 / 底座 / 压块 / 螺丝都绕它）</param>
 /// <param name="BottomZ">零件底面高度（mm，台面为 0）</param>
 /// <param name="TopZ">零件顶面高度；接杆取有效支撑高度（= 底面 + L − 1）</param>
-/// <param name="Center">参考中心：镜架 = 镜架中心的标称光学中心（套管的滑环调焦已并入；五轴调整架的 Z 平移只挪光学件，不并入）；其余 = 轴线底点</param>
+/// <param name="Center">参考中心：镜架 = 镜架中心的标称光学中心（套管的滑环调焦已并入；五轴调整架的 X/Y/Z 平移只挪可动座与光学件，不并入）；其余 = 轴线底点</param>
 /// <param name="Yaw">镜架朝向（没装光学件时用零件自己的 yaw）</param>
 /// <param name="Pitch">镜架俯仰</param>
 /// <param name="Roll">镜架滚转</param>
@@ -220,7 +220,8 @@ public static class AssemblyResolver
                 yaw += InheritedYaw(scene, part);
                 if (optic is not null) ApplyMountScrews(part, ref yaw, ref pitch);
                 // 套管滑环调焦（角色 focus）把位移并进 Center（镜架与光学件一起走，这是既有行为）；
-                // 五轴调整架的 Z 平移（角色 z）不进 Center：Center 是镜架中心，光学件在 Resolve 里按 Center + W × z 取。
+                // 五轴调整架的 X/Y/Z 平移（角色 x/y/z）不进 Center：Center 是镜架中心（固定镜架按它烘焙），
+                // 可动座与光学件在 Resolve 里按 Center + 模型空间偏移（PartAdjustments.FiveAxisOffset）取。
                 double axial = optic is null ? 0d : AxialShift(part);
 
                 double bottom = MountSpecs.BottomOffset(spec, optic);
@@ -298,8 +299,8 @@ public static class AssemblyResolver
                 bool faceBase = optic?.FaceBase ?? true;
                 yaw += InheritedYaw(scene, part);
                 if (optic is not null) ApplyMountScrews(part, ref yaw, ref pitch);
-                // 同 LoosePart：axial 只来自套管滑环（角色 focus）；五轴调整架的 Z 平移（角色 z）不进 Center，
-                // 由 Resolve 的 MountedOpticPos 把光学件沿 W 平移，镜架中心（本 Center）保持不变。
+                // 同 LoosePart：axial 只来自套管滑环（角色 focus）；五轴调整架的 X/Y/Z 平移（角色 x/y/z）不进 Center，
+                // 由 Resolve 的 MountedOpticPos 把光学件按「镜架中心 + 变换后的模型空间偏移」放，镜架中心（本 Center）保持不变。
                 double axial = optic is null ? 0d : AxialShift(part);
 
                 double bottom = MountSpecs.BottomOffset(spec, optic);
@@ -391,26 +392,28 @@ public static class AssemblyResolver
         PartAdjustments.TryGet(mount, "focus", out var def) ? PartAdjustments.Value(mount, def) : 0d;
 
     /// <summary>
-    /// 五轴调整架（K5X1 / KC5X1）的 Z 轴向平移量（mm）：光学件沿光轴 W 平移，<strong>镜架本身不动</strong>。
-    /// 只认角色 <c>"z"</c>（只有这两个型号定义了它），与套管的 <c>"focus"</c> 滑环调焦互不相干。
-    /// 两个角色共用参数键 <c>adjAxial</c>，所以这里按角色取、不走 <see cref="AxialShift"/>。
+    /// 五轴调整架（K5X1 / KC5X1）可动座的模型空间偏移（mm）：<c>(x, y, z)</c>，x / y 沿模型 X / Y（垂直光轴），
+    /// z 沿模型 Z（光轴）。<strong>共用</strong> <see cref="PartAdjustments.FiveAxisOffset"/>——几何层
+    /// （<c>PartMeshes.BuildMount</c>）用同一个函数把可动座网格平移，两者不会各算各的。
+    /// 只认角色 <c>"x"</c> / <c>"y"</c> / <c>"z"</c>（只有这两个型号定义了它们），与套管的 <c>"focus"</c> 滑环调焦互不相干。
     /// </summary>
-    private static double FiveAxisZShift(Part mount) =>
-        PartAdjustments.TryGet(mount, "z", out var def) ? PartAdjustments.Value(mount, def) : 0d;
+    private static Vector3 FiveAxisModelOffset(Part mount) => PartAdjustments.FiveAxisOffset(mount);
 
     /// <summary>
     /// 装进镜架的光学件的世界位置。
     /// 普通镜架 / 套管就用 <see cref="ResolvedPart.Center"/>（套管的滑环调焦已经并进 Center 里，行为不变）；
-    /// 五轴调整架的 Center 是「镜架中心」（不含 Z 平移——镜架模型按它烘焙），光学件再沿光轴 W 走 Z 平移量：
-    /// 光学件位置 = 镜架中心 + W × z。
+    /// 五轴调整架的 Center 是「镜架中心」（不含 X/Y/Z 平移——固定镜架模型按它烘焙），
+    /// 光学件跟着可动座走：世界位移 = 把模型空间偏移 <see cref="PartAdjustments.FiveAxisOffset"/>
+    /// 用镜架的 <see cref="ElementBasis"/> 变换（<c>U·x + V·y + W·z</c>）。
+    /// 即：光学件位置 = 镜架中心 + U·x + V·y + W·z。
     /// </summary>
     private static Vector3 MountedOpticPos(Part mount, ResolvedPart state)
     {
         var center = state.Center;
-        double z = FiveAxisZShift(mount);
-        if (z == 0d) return center;
-        var w = ElementBasis.Of(Vector3.Zero, state.Yaw, state.Pitch, state.Roll, state.FaceBase).W;
-        return center + w * (float)z;
+        var offset = FiveAxisModelOffset(mount);
+        if (offset == Vector3.Zero) return center;
+        var basis = ElementBasis.Of(Vector3.Zero, state.Yaw, state.Pitch, state.Roll, state.FaceBase);
+        return center + basis.U * offset.X + basis.V * offset.Y + basis.W * offset.Z;
     }
 
     /// <summary>底座旋转台（RP005）的旋转微调：沿装配链向上累加的朝向增量（度）。</summary>

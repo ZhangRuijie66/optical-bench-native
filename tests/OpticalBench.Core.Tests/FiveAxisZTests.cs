@@ -8,7 +8,9 @@ namespace OpticalBench.Core.Tests;
 
 /// <summary>
 /// 五轴调整架（K5X1 / KC5X1）的 Z 轴向平移：
-/// 调 Z 时只有光学件沿光轴 W 移动，<strong>镜架 Center 不变</strong>（镜架模型按 Center 烘焙，不会滑离接杆）。
+/// 调 Z 时只有光学件沿光轴 W 移动，<strong>镜架 Center 不变</strong>（固定镜架模型按 Center 烘焙，不会滑离接杆）。
+/// 模型拆成「固定镜架 + 可动座（cell）」两份网格后：固定镜架网格逐点不变、可动座网格随 Z 位移（见
+/// <see cref="ZAdjust_MovesTheCellMesh_ButNotTheFixedFrameMesh"/>）。
 /// 同时回归：套管滑环（focus）的调焦行为保持原样（仍是 Center 一起挪），其它镜架不受影响。
 /// </summary>
 public class FiveAxisZTests
@@ -220,22 +222,41 @@ public class FiveAxisZTests
         AssertClose(0d, PartAdjustments.Value(mount, zDef), 1e-12);
     }
 
-    // ── 几何层不跟着挪：镜架网格按 Center 烘焙，调 Z 后镜架网格顶点不动 ────────
+    // ── 几何层：拆成固定镜架 + 可动座之后，调 Z 时固定镜架顶点不动、可动座（含光学件）位移 ──────────
 
     [Fact]
-    public void ZAdjust_DoesNotMoveTheMountMesh_OnlyTheOpticPose()
+    public void ZAdjust_MovesTheCellMesh_ButNotTheFixedFrameMesh()
     {
         var (scene, mount, optic) = FiveAxisRig("K5X1");
         var r0 = AssemblyResolver.Resolve(scene);
-        var mesh0 = PartMeshes.Build(scene, r0, mount, isDark: true).SelectMany(m => m.Positions).ToArray();
+        var m0 = PartMeshes.Build(scene, r0, mount, isDark: true);
+        // 固定镜架 = 不带角色后缀的那条（Tag == 零件 id）；可动座带角色 "#cell"。
+        var frame0 = m0.Where(m => m.Tag == mount.Id).SelectMany(m => m.Positions).ToArray();
+        var cell0 = m0.Where(m => m.Tag == mount.Id + "#cell").SelectMany(m => m.Positions).ToArray();
+        Assert.NotEmpty(frame0);
+        Assert.NotEmpty(cell0);
 
         Assert.True(PartAdjustments.TryGet(mount, "z", out var zDef));
         PartAdjustments.Nudge(mount, zDef, 8);   // +0.8 mm
         var r1 = AssemblyResolver.Resolve(scene);
-        var mesh1 = PartMeshes.Build(scene, r1, mount, isDark: true).SelectMany(m => m.Positions).ToArray();
+        var m1 = PartMeshes.Build(scene, r1, mount, isDark: true);
+        var frame1 = m1.Where(m => m.Tag == mount.Id).SelectMany(m => m.Positions).ToArray();
+        var cell1 = m1.Where(m => m.Tag == mount.Id + "#cell").SelectMany(m => m.Positions).ToArray();
 
-        Assert.Equal(mesh0.Length, mesh1.Length);
-        for (int i = 0; i < mesh0.Length; i++) Assert.Equal(mesh0[i], mesh1[i]);
+        // 固定镜架：逐点不变
+        Assert.Equal(frame0.Length, frame1.Length);
+        for (int i = 0; i < frame0.Length; i++) Assert.Equal(frame0[i], frame1[i]);
+
+        // 可动座：逐点位移 = W × 0.8（沿光轴）
+        var w = ElementBasis.Of(Vector3.Zero, r0.Optic(optic.Id)!.Yaw, r0.Optic(optic.Id)!.Pitch,
+            r0.Optic(optic.Id)!.Roll, r0.Optic(optic.Id)!.FaceBase).W;
+        Assert.Equal(cell0.Length, cell1.Length);
+        for (int i = 0; i < cell0.Length; i++)
+        {
+            AssertClose(cell0[i].X + w.X * 0.8, cell1[i].X, 1e-3);
+            AssertClose(cell0[i].Y + w.Y * 0.8, cell1[i].Y, 1e-3);
+            AssertClose(cell0[i].Z + w.Z * 0.8, cell1[i].Z, 1e-3);
+        }
     }
 
     // ── 回归：套管滑环调焦保持原样（Center 一起挪，与五轴 Z 的语义不同） ────

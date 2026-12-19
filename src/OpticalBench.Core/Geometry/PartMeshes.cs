@@ -372,6 +372,50 @@ public static class PartMeshes
             case "km":
             {
                 var key = spec.ModelKey ?? "KM100";
+                if (spec.CellModelKey is not null)
+                {
+                    // 五轴调整架（K5X1 / KC5X1）：模型拆成「固定镜架 frame + 可动座 cell」两份网格，同一归一化坐标系。
+                    // 固定镜架 = spec.ModelKey，按镜架中心烘焙（不动）；可动座 = spec.CellModelKey，
+                    // 先在模型空间平移 PartAdjustments.FiveAxisOffset（x/y 垂直光轴、z 沿光轴）再烘焙——
+                    // 与 AssemblyResolver 的光学件位移用的是同一个函数，光学件跟着可动座走。
+                    var frame = OfficialModels.Get(key);
+                    bool frameDrawn = frame is not null &&
+                        official(key, d => (back < 0 ? d.RotateY(180) : d).Bake(basis), null, null);
+
+                    var offset = PartAdjustments.FiveAxisOffset(part);
+                    var cell = OfficialModels.Get(spec.CellModelKey);
+                    bool cellDrawn = cell is not null &&
+                        official(spec.CellModelKey, d => d.Translate(offset).Bake(basis), null, "cell");
+
+                    if (!frameDrawn)
+                    {
+                        // 官方模型缺失时的兜底：保持 km 的程序化环风格。
+                        Head(MeshPrimitives.Torus(r + 3, 2.6f, 10, 44), MeshMaterials.Anodized(isDark));
+                        Head(MeshPrimitives.Ring(r + 0.5f, r + 12, 48).Translate(new Vector3(0, 0, back * 5)),
+                            MeshMaterials.Anodized(isDark));
+                        foreach (var ang in new[] { 60, 120 })
+                        {
+                            float a = ang * MathF.PI / 180f;
+                            Head(MeshPrimitives.Cylinder(3, 8, 14)
+                                    .Translate(new Vector3((r + 6) * MathF.Cos(a), (r + 6) * MathF.Sin(a), back * 9)),
+                                MeshMaterials.Steel(isDark));
+                        }
+                        Head(MeshPrimitives.Cylinder(4, 10, 16).Translate(new Vector3(0, -(r + 6), back * 8)),
+                            MeshMaterials.Steel(isDark));
+                        Head(MeshPrimitives.Box(16, 22, 12, new Vector3(0, -(r + 17), back * 4)),
+                            MeshMaterials.Anodized(isDark));
+                    }
+                    if (!cellDrawn)
+                    {
+                        // 可动座模型缺失：画一份沿偏移的环（跟随 PartAdjustments.FiveAxisOffset）。
+                        Head(MeshPrimitives.Ring(r + 0.5f, r + 12, 48)
+                                .Translate(offset + new Vector3(0, 0, back * 5)),
+                            MeshMaterials.Anodized(isDark));
+                    }
+                    AddMountKnobs(part, key, basis, isDark, addPart, back);
+                    break;
+                }
+
                 var km = OfficialModels.Get(key);
                 if (km is not null)
                 {

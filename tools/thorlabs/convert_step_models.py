@@ -85,6 +85,10 @@ SPECS += [
     dict(key='CF125C', part='CF125C/M', file='CF125C_M.step', material='silver', lin=0.22, ang=0.6,
          R=((1, 0, 0), (0, 0, -1), (0, 1, 0)), t=(0, 0, 6.6), split='fork_screw'),
     # ── 追加的 4 个官方模型（2026-12-19，按 append 模式加入模型包；params = R·(raw − origin)，t = −R·origin） ──
+    # ⚠ K5X1 / KC5X1 现在在模型包里是**拆分件**（frame + cell 两条：K5X1 + K5X1-CELL，KC5X1 + KC5X1-CELL），
+    #   不是整体网格。本 SPECS 的这两条仍是整体写法（只作原点/旋转参数的出处）；全量重生成前必须按拆分处理：
+    #   用 split_models.py（solids 取 groups.frame / groups.cell）→ repack_models.py 两步，
+    #   或把这里改成一条出两份 emit。直接跑本脚本会把 K5X1 / KC5X1 还原成整体网格并丢掉 *-CELL。
     # K5X1 五轴调整架：光轴 raw Z 过 (25.4, 25.4)，origin (25.4, 25.4, −13.05)；app_x=raw_y, app_y=−raw_x, app_z=raw_z
     # （绕 Z 转 −90°，把 raw +X 接杆面转到 app −Y）。接杆孔沿光轴 z=+3.398（MountSpecs.LugOffsetMm）。
     dict(key='K5X1', part='K5X1', file='K5X1.step', material='black', lin=0.24, ang=0.62,
