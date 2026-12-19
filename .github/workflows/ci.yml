@@ -107,8 +107,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = $TAG -replace '^v', ''
-          $notesPath = "docs/release-notes/$TAG.md"
+          # PowerShell 里环境变量要写 $env:TAG，不能像 bash 那样直接 $TAG。
+          $tag = $env:TAG
+          if (-not $tag) { throw 'TAG 环境变量为空' }
+          $version = $tag -replace '^v', ''
+          $notesPath = "docs/release-notes/$tag.md"
           $releaseArgs = @('-Version', $version, '-SkipPush')
           if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
             Write-Host "==> 发版说明：使用仓库内 $notesPath（-NotesFile）"
