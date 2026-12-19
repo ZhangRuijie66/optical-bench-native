@@ -10,7 +10,7 @@
     <AssemblyName>OpticalBench.Updater</AssemblyName>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
 
     <!--
       更新器发布形态：self-contained + 单文件。
