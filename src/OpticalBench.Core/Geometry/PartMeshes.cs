@@ -394,7 +394,7 @@ public static class PartMeshes
                     Head(MeshPrimitives.Box(16, 22, 12, new Vector3(0, -(r + 17), back * 4)),
                         MeshMaterials.Anodized(isDark));
                 }
-                AddMountKnobs(part, key, basis, isDark, addPart);
+                AddMountKnobs(part, key, basis, isDark, addPart, back);
                 break;
             }
 
@@ -492,6 +492,27 @@ public static class PartMeshes
             new("pitch", new Vector3(-15.2f, 16.5f, -13.5f), 'z', 6.3f, 11f),
             new("yaw", new Vector3(15.2f, -16.5f, -13.5f), 'z', 6.3f, 11f),
         ],
+        // K5X1 / KC5X1 五轴调整架：侧面两个小旋钮（K5X1：沿 +X / −Y，r=5.21）是 X/Y 平移的
+        // 3/16"-100 调节螺丝；真正的俯仰/偏摆/Z 是三个 1/4"-80 滚花旋钮（Z 平移 = 三者同向
+        // 等量旋转，没有单独的 Z 螺丝，官方并未把三颗螺丝一一对应到 pitch/yaw）。
+        // 黄铜帽只盖在其中两个真实 1/4"-80 旋钮上：pitch 取唯一在横向单侧的旋钮
+        // （K5X1 底排仅左下那颗、KC5X1 顶排仅右上那颗），yaw 取另一方向单侧的旋钮
+        // （K5X1 右列仅右上那颗、KC5X1 左列仅左下那颗）；两模型的直角角点那颗留给未建模的
+        // Z/共模。盖帽半径取模型滚花实测最大值再留 ~0.1 mm 余量，完整包住真实旋钮。
+        "K5X1" =>
+        [
+            // 三个 1/4"-80 旋钮轴线都沿 Z、在 −Z 背面：(-18.67,-19.05)、(19.05,18.67)、(-18.67,18.67)。
+            // 滚花头 r=7.366、z=39.0..46.13（颈部 r=5.842、z=35.2..38.0），所以帽长 7.4、中心 z=42.55。
+            new("pitch", new Vector3(-18.67f, -19.05f, 42.55f), 'z', 7.5f, 7.4f),   // 左下：底排唯一
+            new("yaw", new Vector3(19.05f, 18.67f, 42.55f), 'z', 7.5f, 7.4f),        // 右上：右列唯一
+        ],
+        "KC5X1" =>
+        [
+            // 三个 1/4"-80 旋钮夹在前后板之间、位于三个角上：(±25.4,±25.4)，轴向 Z，
+            // 外缘 r=8.700、z=14.54..18.35；帽取 r=8.85（22 边形内切 8.76 仍 > 8.70）、长 4.1、中心 z=16.45。
+            new("pitch", new Vector3(25.4f, 25.4f, 16.45f), 'z', 8.85f, 4.1f),
+            new("yaw", new Vector3(-25.4f, -25.4f, 16.45f), 'z', 8.85f, 4.1f),
+        ],
         _ => [],
     };
 
@@ -517,12 +538,15 @@ public static class PartMeshes
     }
 
     private static void AddMountKnobs(Part part, string modelKey, ElementBasis basis, bool isDark,
-        Action<MeshData, MaterialSpec, string?> addPart)
+        Action<MeshData, MaterialSpec, string?> addPart, int back = 1)
     {
         foreach (var k in MountKnobs(modelKey))
         {
             // 每 1° 对应旋钮视觉上转 60°：±4° → 最多 ±240°
-            var mesh = KnobMesh(k.Center, k.Axis, k.Radius, k.Length, TurnOf(part, k.Role, 60d)).Bake(basis);
+            var mesh = KnobMesh(k.Center, k.Axis, k.Radius, k.Length, TurnOf(part, k.Role, 60d));
+            // km 系列的官方模型在背光侧翻转（back < 0）时会绕 Y 转 180°；旋钮必须跟着一起转，否则会与模型脱开。
+            if (back < 0) mesh = mesh.RotateY(180);
+            mesh = mesh.Bake(basis);
             addPart(mesh, MeshMaterials.Brass(isDark), k.Role);
         }
     }

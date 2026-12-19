@@ -139,8 +139,12 @@ public class NewMountsTests
 
             var tag = mount.Id;
             Assert.True(meshes.Count >= 1, $"{key} 应至少生成一块网格");
-            // insert / objective 只画官方模型：不应有 #ring / #pitch 等程序化附属角色
-            Assert.All(meshes, m => Assert.Equal(tag, m.Tag));
+            // insert / objective 只画官方模型：不应有程序化附属角色。
+            // K5X1 / KC5X1 本轮有意新增了可点击的俯仰/偏摆旋钮（#pitch / #yaw），不属于这条要防的程序化环。
+            var allowedTags = key is "K5X1" or "KC5X1"
+                ? new[] { tag, tag + "#pitch", tag + "#yaw" }
+                : new[] { tag };
+            Assert.All(meshes, m => Assert.Contains(m.Tag, allowedTags));
             // 不应出现 LMR 的锁紧环（box 之外的 torus 大环）
             Assert.DoesNotContain(meshes, m => m.Tag.EndsWith("#ring"));
         }
