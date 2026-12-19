@@ -120,6 +120,21 @@ public static class MountSpecs
     public static bool IsInsertKey(string? key) =>
         key is not null && Map.TryGetValue(key, out var spec) && IsInsert(spec);
 
+    /// <summary>
+    /// 五轴调整架（K5X1 / KC5X1）：除俯仰 / 偏摆外还有 X/Y 平移和 Z 轴向平移。
+    /// Z 平移是「光学件沿光轴走、镜架不动」——与套管滑环（Style = "tube"）的调焦不是同一个自由度，
+    /// 由 <c>PartAdjustments</c> 的角色 <c>"z"</c> 驱动，只有这两个型号有。
+    /// </summary>
+    public static bool IsFiveAxis(MountSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        return spec.Key is "K5X1" or "KC5X1";
+    }
+
+    /// <summary>这个镜架是不是五轴调整架（按型号键；未登记的型号不算）。</summary>
+    public static bool IsFiveAxisKey(string? key) =>
+        key is not null && Map.TryGetValue(key, out var spec) && IsFiveAxis(spec);
+
     /// <summary>这个镜架能不能装下这个光学件（类型 + 口径 + 形态）。</summary>
     public static bool Accepts(MountSpec spec, OpticalElement element)
     {
