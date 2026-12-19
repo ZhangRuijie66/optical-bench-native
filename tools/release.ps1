@@ -8,12 +8,25 @@
   资产命名固定：OpticalBench-win-x64-v<Version>.zip（更新模块按名字里的 win-x64 + .zip 挑包）。
   需要 gh 已登录且有 repo 权限。git 直连不通时请先处理代理。
 
+  发版说明三选一（互斥）：
+    -Notes "<文本>"      直接把这段文字作为发版说明（默认「光学平台 vX.Y.Z」），写入 dist\notes-vX.Y.Z.md。
+    -NotesFile <路径>    用现成的 Markdown 文件作为发版说明（相对路径按仓库根目录解析）。
+    -GenerateNotes      不提供说明文件，交给 gh release create --generate-notes 自动生成。
+
 .EXAMPLE
   pwsh tools\release.ps1 -Version 1.0.0 -Notes "首个公开版本"
+
+.EXAMPLE
+  pwsh tools\release.ps1 -Version 1.0.0 -NotesFile docs\release-notes\v1.0.0.md
+
+.EXAMPLE
+  pwsh tools\release.ps1 -Version 1.0.0 -GenerateNotes
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Notes = '',
+    [string]$NotesFile = '',
+    [switch]$GenerateNotes,
     [string]$Repo = 'ZhangRuijie66/optical-bench-native',
     [switch]$SkipBuild,
     [switch]$SkipPush
@@ -24,6 +37,15 @@ if ($Version.StartsWith('v')) { $Version = $Version.Substring(1) }
 $tag = "v$Version"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+
+# 0) 发版说明来源：-Notes / -NotesFile / -GenerateNotes 互斥；都不传时保持原有行为。
+if ($GenerateNotes -and ($Notes -or $NotesFile)) { throw '-GenerateNotes 不能与 -Notes / -NotesFile 同时使用' }
+if ($NotesFile -and $Notes) { throw '-NotesFile 不能与 -Notes 同时使用' }
+if ($NotesFile) {
+    $notesCandidate = if ([System.IO.Path]::IsPathRooted($NotesFile)) { $NotesFile } else { Join-Path $root $NotesFile }
+    if (-not (Test-Path -LiteralPath $notesCandidate -PathType Leaf)) { throw "找不到发版说明文件：$NotesFile" }
+    $NotesFile = (Resolve-Path -LiteralPath $notesCandidate).Path
+}
 
 # 0) 版本号一致性
 $verSrc = Get-Content (Join-Path $root 'src\OpticalBench.Core\Updates\AppVersion.cs') -Raw -Encoding UTF8
@@ -65,7 +87,8 @@ if (-not $SkipPush) {
     git push origin main
     if ($LASTEXITCODE -ne 0) { throw 'git push main 失败' }
 }
-$existingTag = git rev-parse -q --verify "refs/tags/$tag" 2>$null
+# 注：发版标签是带注解的（git tag -a），refs/tags/<tag> 本身是 tag 对象的哈希，要 ^{commit} 剥出来才能和 HEAD 比。
+$existingTag = git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>$null
 if ($existingTag) {
     $head = git rev-parse HEAD
     if ($existingTag -ne $head) { throw "tag $tag 已存在且指向别的提交（$existingTag）；本地删掉它（git tag -d $tag）或换版本号。" }
@@ -76,10 +99,20 @@ if (-not $SkipPush) {
 }
 
 # 3) GitHub Release（带更新包）
-if (-not $Notes) { $Notes = "光学平台 v$Version" }
-$notesFile = Join-Path $dist ("notes-$tag.md")
-Set-Content -Path $notesFile -Value $Notes -Encoding UTF8
-gh release create $tag $asset --repo $Repo --title "v$Version" --notes-file $notesFile
-if ($LASTEXITCODE -ne 0) { throw 'gh release create 失败' }
+if ($GenerateNotes) {
+    # 由 GitHub 根据提交/PR 自动生成说明：不传 --notes-file，改传 --generate-notes。
+    gh release create $tag $asset --repo $Repo --title "v$Version" --generate-notes
+    if ($LASTEXITCODE -ne 0) { throw 'gh release create 失败' }
+} else {
+    if ($NotesFile) {
+        $notesPath = $NotesFile
+    } else {
+        if (-not $Notes) { $Notes = "光学平台 v$Version" }
+        $notesPath = Join-Path $dist ("notes-$tag.md")
+        Set-Content -Path $notesPath -Value $Notes -Encoding UTF8
+    }
+    gh release create $tag $asset --repo $Repo --title "v$Version" --notes-file $notesPath
+    if ($LASTEXITCODE -ne 0) { throw 'gh release create 失败' }
+}
 
 Write-Host "==> 已发布：https://github.com/$Repo/releases/tag/$tag"
