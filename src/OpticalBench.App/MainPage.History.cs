@@ -1,0 +1,202 @@
+using Microsoft.UI.Xaml;
+using OpticalBench.Core.Assembly;
+using OpticalBench.Core.Projects;
+
+namespace OpticalBench.App;
+
+/// <summary>
+/// 撤销 / 重做的界面接线（A4）：统一提交助手、历史基线，以及撤销 / 重做后的界面刷新。
+/// <para>
+/// 约定：会改场景的操作完成并刷新 / 解析后调用 <see cref="CommitChange"/> 记一步；
+/// 连续拖动 / 长按用同一个非空 coalesceKey 合并为一步（key 带手势序号，两次独立手势不会被合并）。
+/// 新建 / 打开 / 保存后调用 <see cref="ResetHistoryBaseline"/> 建立新基线；载入预设只追加一步、不重置基线。
+/// </para>
+/// </summary>
+public sealed partial class MainPage
+{
+    /// <summary>场景撤销 / 重做历史栈（默认容量 100 份状态，含基线）。只在 UI 线程使用。</summary>
+    private readonly SceneHistory _history = new(SceneHistory.DefaultCapacity);
+
+    // 连续手势的合并键：每次开始新的手势都换一个序号。
+    // SceneHistory 只在「本次 key 与上次 Push 相同」时替换栈顶，所以两次独立拖动必须用不同的 key，
+    // 否则第二次拖动会把第一次拖动的结果覆盖掉（两步并成一步）。
+    private long _gestureSeq;
+    private string? _gestureKey;       // 当前指针手势（移动 / 压块转角 / 螺丝沿槽滑动）的合并键
+    private bool _gestureChanged;      // 当前指针手势是否真的改动了场景
+    private string? _hudGestureKey;    // 浮动条按钮按住期间（含单击）的合并键
+    private bool _hudGestureChanged;
+    private string? _adjustKey;        // 3D 里按住 / 拖动拧螺丝的合并键
+    private bool _adjustGestureChanged;
+
+    /// <summary>程序自己回写文本框（波长 → 颜色跟随、点色块同步）时置位：仍改参数、刷新，但不额外记一步历史。</summary>
+    private bool _suppressHistoryCommit;
+
+    private string NewGestureKey(string prefix) => $"{prefix}:{++_gestureSeq}";
+
+    /// <summary>
+    /// 建立新基线（新建 / 打开 / 保存后）：清空历史，把当前（已解析的）场景记为第 0 个状态，不带 coalesceKey。
+    /// </summary>
+    private void ResetHistoryBaseline()
+    {
+        _history.Clear();
+        try
+        {
+            _history.Push(_scene);
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("HistoryBaselineFailed", ex);
+        }
+    }
+
+    /// <summary>
+    /// 一次改场景的操作完成后调用：先让 <see cref="AssemblyResolver.Resolve"/> 把派生量回写活场景，
+    /// 再把解析后的场景压入历史。<paramref name="coalesceKey"/> 非空时与上一次同 key 的 Push 合并（替换栈顶）。
+    /// </summary>
+    private void CommitChange(string? coalesceKey = null)
+    {
+        if (_suppressHistoryCommit) return;
+        try
+        {
+            // 解析会把「已装光学件位置 / 接杆插入深度」等派生量回写活场景；先回写再快照，保证撤销还原出解析后的状态。
+            _resolved = AssemblyResolver.Resolve(_scene);
+            _history.Push(_scene, coalesceKey);
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("HistoryPushFailed", ex);
+            _statusExtra = $"操作已生效，但撤销记录失败：{ex.Message}";
+            UpdateStatus();
+        }
+    }
+
+    /// <summary>
+    /// 撤销 / 重做 / 切换场景前，丢掉持有旧模型对象引用的临时状态：
+    /// 拧螺丝动画与按住连续微调都抓着旧的 <see cref="OpticalBench.Core.Model.Part"/> 实例，
+    /// 而这些实例在还原后已不在场景里。指针拖动只保存 id，可以继续按 id 找到还原后的新对象。
+    /// </summary>
+    private void AbortTransientInteractions()
+    {
+        _adjustTimer?.Stop();
+        _adjustPart = null;
+        _adjustDef = null;
+        _adjustDragging = false;
+        _adjustKey = null;
+        _adjustGestureChanged = false;
+
+        _screwTimer?.Stop();
+        _screwActive.Clear();
+        _clampRotating = false;
+
+        // 指针拖动若恰好在进行中：Undo 已断开合并链，换一个新 key 并清零「已改动」，
+        // 后续真实移动会作为新的一步记录，松手时若没有新改动则不会压入重复状态。
+        if (_gestureKey is not null)
+        {
+            _gestureKey = NewGestureKey("gesture");
+            _gestureChanged = false;
+        }
+        if (_hudGestureKey is not null)
+        {
+            _hudGestureKey = NewGestureKey("hud");
+            _hudGestureChanged = false;
+        }
+    }
+
+    /// <summary>Ctrl+Z：撤销一步。历史为空时在状态栏给出提示而不是静默。</summary>
+    private void Undo()
+    {
+        if (!_history.CanUndo)
+        {
+            _statusExtra = "没有可撤销的操作";
+            UpdateStatus();
+            return;
+        }
+
+        AbortTransientInteractions();
+        bool ok;
+        try
+        {
+            ok = _history.Undo(_scene);   // 就地替换场景内容；还原出来的元素 / 零件是全新对象实例
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("UndoFailed", ex);
+            _statusExtra = $"撤销失败：{ex.Message}";
+            UpdateStatus();
+            return;
+        }
+        if (!ok)
+        {
+            _statusExtra = "没有可撤销的操作";
+            UpdateStatus();
+            return;
+        }
+        AfterHistoryRestore("已撤销");
+    }
+
+    /// <summary>Ctrl+Y / Ctrl+Shift+Z：重做一步。没有可重做的状态时在状态栏给出提示。</summary>
+    private void Redo()
+    {
+        if (!_history.CanRedo)
+        {
+            _statusExtra = "没有可重做的操作";
+            UpdateStatus();
+            return;
+        }
+
+        AbortTransientInteractions();
+        bool ok;
+        try
+        {
+            ok = _history.Redo(_scene);
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("RedoFailed", ex);
+            _statusExtra = $"重做失败：{ex.Message}";
+            UpdateStatus();
+            return;
+        }
+        if (!ok)
+        {
+            _statusExtra = "没有可重做的操作";
+            UpdateStatus();
+            return;
+        }
+        AfterHistoryRestore("已重做");
+    }
+
+    /// <summary>
+    /// 撤销 / 重做成功后的统一刷新链路：
+    /// 丢掉失效几何缓存 → 处理选中（id 还在就保持，否则清空）→ 全量 Refresh(true)
+    /// （内含 RealignFixedClamps / AssemblyResolver.Resolve / 追迹 / 重建几何 / 重取 HUD 对应对象 /
+    /// 重建光学件列表、零件列表、属性面板、理想成像 / 光屏取景 / 状态栏）→ 按是否停在基线更新脏标记。
+    /// 属性面板的事件闭包随之用还原后的新对象重建，不会继续引用旧对象。
+    /// </summary>
+    private void AfterHistoryRestore(string status)
+    {
+        _geometryCache.Clear();          // 场景内容整体换了：几何 memo 缓存全部失效
+        _attachCandidateId = null;
+
+        // 选中状态：按 id 在还原后的场景里重新确认——还在就保持选中，已被撤掉 / 重做掉就清空。
+        if (_selectedId is not null &&
+            _scene.FindById(_selectedId) is null &&
+            _scene.FindPart(_selectedId) is null)
+            _selectedId = null;
+
+        // 预设高亮只是「上次点了哪个预设按钮」的界面提示，历史里不保存它；撤销 / 重做后内容不再保证对应，清掉。
+        _currentPresetId = null;
+        ClearPresetHighlight();
+
+        _statusExtra = status;
+        Refresh(true);
+        UpdateDirtyAfterHistory();
+    }
+
+    /// <summary>
+    /// 撤销 / 重做后重新判定脏标记：历史里 Count == 0 表示正停在基线上
+    /// （新建 / 打开 / 保存后的已保存状态，或启动时的初始空场景）——此时不算未保存修改；
+    /// 其余位置都说明已离开保存点。打开项目时 IsDirty 还有存档签名兜底。
+    /// </summary>
+    private void UpdateDirtyAfterHistory() => _dirty = _history.Count > 0;
+}

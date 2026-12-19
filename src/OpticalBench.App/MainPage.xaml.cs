@@ -103,6 +103,9 @@ public sealed partial class MainPage : Page
     {
         InitializeComponent();
 
+        // 启动时的空场景就是第 0 个状态；打开 / 新建项目时 ApplyOpenedProject 会再清空并重建基线。
+        ResetHistoryBaseline();
+
         _renderer = new Renderer();
         _host = new RendererHost(_renderer, Viewport);
         _host.RenderFailed += OnRenderFailed;
@@ -522,6 +525,7 @@ public sealed partial class MainPage : Page
             }
             MarkDirty();
             Refresh(true);
+            CommitChange();   // 放置（以及附带的自动装配 / 自动配镜架）完成后记一步
         }
         catch (Exception ex)
         {
@@ -765,6 +769,7 @@ public sealed partial class MainPage : Page
             _currentProjectName = info.Name;
             UpdateProjectTitle();
             MarkClean();
+            ResetHistoryBaseline();   // 失焦自动保存成功 = 已保存：新基线，清空历史
             _statusExtra = $"已自动保存（{info.ModifiedText}）";
         }
         catch (Exception ex)
@@ -788,6 +793,7 @@ public sealed partial class MainPage : Page
                 _currentProjectName = created.Name;
                 UpdateProjectTitle();
                 MarkClean();
+                ResetHistoryBaseline();   // 保存成功（保存为新项目）：新基线，清空历史
                 _statusExtra = $"已保存为新项目「{name}」";
             }
             catch (Exception ex)
@@ -806,6 +812,7 @@ public sealed partial class MainPage : Page
             _currentProjectName = info.Name;
             UpdateProjectTitle();
             MarkClean();
+            ResetHistoryBaseline();   // 保存成功：新基线，清空历史
             _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
         }
         catch (Exception ex)
@@ -825,12 +832,17 @@ public sealed partial class MainPage : Page
         if (string.IsNullOrEmpty(id)) return;
         try
         {
-            _scene = PresetLibrary.Load(id);
-            _geometryCache.Clear();   // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
+            // 先在局部变量上完成预设装载 / 转换 / 对齐，成功后再替换当前场景：
+            // 中途抛异常时旧场景与历史栈仍保持一致。
+            var loaded = PresetLibrary.Load(id);
             // 预设仍是旧模型定义：转换成零件装配体并对齐共同光轴（网站 loadPreset → alignHeights）。
-            double requestedZ = _scene.Elements.Count > 0 ? _scene.Elements[0].Pos.Z : 100d;
-            LegacyAssembly.Convert(_scene);
-            AssemblyResolver.AlignAxis(_scene, requestedZ);
+            double requestedZ = loaded.Elements.Count > 0 ? loaded.Elements[0].Pos.Z : 100d;
+            LegacyAssembly.Convert(loaded);
+            AssemblyResolver.AlignAxis(loaded, requestedZ);
+
+            AbortTransientInteractions();
+            _scene = loaded;
+            _geometryCache.Clear();   // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
 
             _currentPresetId = id;
             _selectedId = null;
@@ -851,6 +863,8 @@ public sealed partial class MainPage : Page
                         ? (Brush)App.Current.Resources["ObScreenWhite"]
                         : (Brush)App.Current.Resources["ObNeutralForeground1"];
                 }
+            // 载入预设是普通的一步修改（可撤回到载入前），不是新基线：基线仍由新建 / 打开 / 保存决定。
+            CommitChange();
         }
         catch (Exception ex)
         {
@@ -976,6 +990,7 @@ public sealed partial class MainPage : Page
         if (_selectedId == id) _selectedId = null;
         _attachCandidateId = null;
         Refresh(true);
+        CommitChange();
     }
 
     private void ToggleVisibility(string id)
@@ -990,6 +1005,7 @@ public sealed partial class MainPage : Page
         Refresh(true);
         _statusExtra = "已切换显示";
         UpdateStatus();
+        CommitChange();
     }
 
     private void Select(string? id)
@@ -1109,6 +1125,8 @@ public sealed partial class MainPage : Page
     private void Viewport_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!_ready) return;
+        _gestureKey = null;
+        _gestureChanged = false;
         var p = e.GetCurrentPoint(Viewport);
         _pressPoint = p.Position;
         _orbitLast = p.Position;
@@ -1192,6 +1210,8 @@ public sealed partial class MainPage : Page
             _mode = DragMode.ClampRotate;
             _dragId = clampPart.Id;
             _clampRotating = false;
+            _gestureKey = NewGestureKey($"clampAngle:{clampPart.Id}");
+            _gestureChanged = false;
             SetCursor(InputSystemCursorShape.SizeAll);
             e.Handled = true;
             return;
@@ -1203,6 +1223,8 @@ public sealed partial class MainPage : Page
         _mode = DragMode.Entity;
         _dragId = targetId;
         _dragIsPart = isPart;
+        _gestureKey = NewGestureKey($"move:{targetId}");
+        _gestureChanged = false;
         _dragStartPos = isPart
             ? _scene.FindPart(targetId)?.Pos ?? Vector3.Zero
             : _scene.FindById(targetId)?.Pos ?? Vector3.Zero;
@@ -1242,9 +1264,15 @@ public sealed partial class MainPage : Page
                 if (hitP is null) break;
                 _clampRotating = true;
                 double ang = Math.Atan2(hitP.Value.Y - state.Axis.Y, hitP.Value.X - state.Axis.X) * 180.0 / Math.PI;
+                bool angleChanged = Math.Abs(ang - clamp.GetDouble("angle", ForkClamp.DefaultForkAngle)) > 1e-9;
                 clamp.Params.Set("angle", ang);   // 压块长臂跟着指针绕轴线转
                 _statusExtra = $"压块转角 {ang:0}°（松开后可把螺丝沿槽拖到孔位再拧入）";
                 MarkDirty();
+                if (angleChanged)
+                {
+                    _gestureChanged = true;
+                    CommitChange(_gestureKey);   // 同一段转动用同一 key：只替换栈顶，整段转动 = 一步
+                }
                 RequestRefresh();
                 break;
             }
@@ -1269,9 +1297,15 @@ public sealed partial class MainPage : Page
                 // 螺丝沿腰形槽滑动：只取「到轴线」的径向距离，钳在槽口可滑范围 [27.6, 57.5] mm。
                 double rx = hitP.Value.X - state.Axis.X, ry = hitP.Value.Y - state.Axis.Y;
                 double r = Math.Clamp(Math.Sqrt(rx * rx + ry * ry), ForkClamp.SlotRange.Min, ForkClamp.SlotRange.Max);
+                bool radiusChanged = Math.Abs(r - screw.GetDouble("screwR", ForkClamp.DefaultScrewR)) > 1e-9;
                 screw.Params.Set("screwR", r);
                 _statusExtra = $"螺丝沿槽滑到 r = {r:0.0} mm";
                 MarkDirty();
+                if (radiusChanged)
+                {
+                    _gestureChanged = true;
+                    CommitChange(_gestureKey);   // 整段滑动 = 一步
+                }
                 RequestRefresh();
                 break;
             }
@@ -1293,6 +1327,7 @@ public sealed partial class MainPage : Page
                 if (_snap) { nx = Snap(nx); ny = Snap(ny); }
                 nx = Math.Clamp(Math.Round(nx, 2), -TableHalfX, TableHalfX);
                 ny = Math.Clamp(Math.Round(ny, 2), -TableHalfY, TableHalfY);
+                bool positionChanged = false;
 
                 if (_dragIsPart)
                 {
@@ -1303,26 +1338,39 @@ public sealed partial class MainPage : Page
                         nx = Math.Clamp(Math.Round(_dragStartPos.X + ax, 2), -TableHalfX, TableHalfX);
                         ny = Math.Clamp(Math.Round(_dragStartPos.Y + ay, 2), -TableHalfY, TableHalfY);
                     }
-                    if (_scene.FindPart(_dragId) is { } part) part.Pos = new Vector3((float)nx, (float)ny, 0f);
+                    if (_scene.FindPart(_dragId) is { } part)
+                    {
+                        var nextPos = new Vector3((float)nx, (float)ny, 0f);
+                        if (part.Pos != nextPos) { part.Pos = nextPos; positionChanged = true; }
+                    }
                     // 同轴组：组内其它装配体根按同一位移（以拖动起点快照算）一起平移
                     if (_dragGroupStarts.Count > 0)
                     {
                         double gdx = nx - _dragStartPos.X, gdy = ny - _dragStartPos.Y;
                         foreach (var (gid2, start) in _dragGroupStarts)
                             if (_scene.FindPart(gid2) is { } peerPart)
-                                peerPart.Pos = new Vector3(
+                            {
+                                var peerNext = new Vector3(
                                     (float)Math.Clamp(start.X + gdx, -TableHalfX, TableHalfX),
                                     (float)Math.Clamp(start.Y + gdy, -TableHalfY, TableHalfY), 0f);
+                                if (peerPart.Pos != peerNext) { peerPart.Pos = peerNext; positionChanged = true; }
+                            }
                     }
                 }
                 else if (_scene.FindById(_dragId) is { } el)
                 {
-                    el.Pos = new Vector3((float)nx, (float)ny, el.Pos.Z);
+                    var nextPos = new Vector3((float)nx, (float)ny, el.Pos.Z);
+                    if (el.Pos != nextPos) { el.Pos = nextPos; positionChanged = true; }
                 }
 
                 RealignFixedClamps();
                 UpdateAttachCandidate(new Vector3((float)nx, (float)ny, 0f));
                 MarkDirty();
+                if (positionChanged)
+                {
+                    _gestureChanged = true;
+                    CommitChange(_gestureKey);   // 整段拖动用同一 key：不断替换栈顶，松手时再压入附带装配后的终态
+                }
                 RequestRefresh();
                 break;
             }
@@ -1381,6 +1429,9 @@ public sealed partial class MainPage : Page
                 _statusExtra = "已转动压块";
                 UpdateStatus();
             }
+            if (_gestureChanged) CommitChange(_gestureKey);   // 松手后的终态（可能已按孔位重新对齐）压入同一步
+            _gestureKey = null;
+            _gestureChanged = false;
             return;
         }
 
@@ -1402,18 +1453,24 @@ public sealed partial class MainPage : Page
             else
             {
                 Refresh(true);
+                if (_gestureChanged) CommitChange(_gestureKey);   // 停在新槽位：整段滑动只算一步
             }
+            _gestureKey = null;
+            _gestureChanged = false;
             return;
         }
 
         if (_mode == DragMode.Entity && _pressMoved)
         {
-            if (_attachCandidateId is not null) TryAttach();
+            bool attached = false;
+            if (_attachCandidateId is not null) attached = TryAttach();
             MarkDirty();
             _attachCandidateId = null;
             Refresh(true);
             if (string.IsNullOrEmpty(_statusExtra)) _statusExtra = "已移动";
             UpdateStatus();
+            // 拖动中每次真实移动已用同一 key 替换栈顶；这里把松手时可能发生的附带装配压成同一个终态。
+            if (_gestureChanged || attached) CommitChange(_gestureKey);
         }
         else if (_pressWasEmpty && !_pressMoved)
         {
@@ -1423,6 +1480,8 @@ public sealed partial class MainPage : Page
         _mode = DragMode.None;
         _dragId = null;
         _pressWasEmpty = false;
+        _gestureKey = null;
+        _gestureChanged = false;
         SetCursor(InputSystemCursorShape.Arrow);
         Viewport.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
@@ -1440,10 +1499,12 @@ public sealed partial class MainPage : Page
             if (wheelRole is not null && wheelId is not null && _scene.FindPart(wheelId) is { } wheelPart &&
                 PartAdjustments.TryGet(wheelPart, wheelRole, out var wheelDef))
             {
+                double beforeValue = PartAdjustments.Value(wheelPart, wheelDef);
                 double v = PartAdjustments.Nudge(wheelPart, wheelDef, delta > 0 ? 1 : -1);
                 _statusExtra = DescribeAdjust(wheelPart, wheelDef, v);
                 MarkDirty();
                 Refresh(true);
+                if (v != beforeValue) CommitChange();   // 每一格滚轮是一步；到量程边界没变时不记空步
                 e.Handled = true;
                 return;
             }
@@ -1492,11 +1553,30 @@ public sealed partial class MainPage : Page
     private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         var focused = FocusManager.GetFocusedElement() as FrameworkElement;
-        if (focused is TextBox or ComboBox or NumberBox or PasswordBox or AutoSuggestBox) return;
-
         bool shift = IsModifierDown(VirtualKey.Shift);
         bool alt = IsModifierDown(VirtualKey.Menu);
         bool ctrl = IsModifierDown(VirtualKey.Control);
+
+        // 撤销 / 重做：在普通快捷键分流之前单独处理，焦点在按钮 / 复选框 / 不可编辑的下拉框上都生效
+        // （例如换完型号焦点还在 ComboBox 上，Ctrl+Z 仍应撤销）。
+        // 正在文本输入控件里编辑时（属性面板里的 TextBox / NumberBox 内部输入框等）不抢：
+        // 直接返回、不标记 Handled，把 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 留给控件默认的文本撤销 / 重做。
+        if (ctrl && (e.Key == VirtualKey.Z || e.Key == VirtualKey.Y))
+        {
+            bool textEntry = focused is TextBox or NumberBox or PasswordBox or AutoSuggestBox
+                || (focused is ComboBox combo && combo.IsEditable);
+            if (!textEntry)
+            {
+                if (PortalOverlay.Visibility != Visibility.Visible)
+                {
+                    if (e.Key == VirtualKey.Y || shift) Redo(); else Undo();
+                }
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (focused is TextBox or ComboBox or NumberBox or PasswordBox or AutoSuggestBox) return;
 
         if (ctrl)
         {
@@ -1552,19 +1632,21 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// 浮动条 / 键盘的步进。位姿现在按实体类型分流：
     /// XY 移动的是装配体的根零件（散件移自己），高度改接杆插入深度，角度改光学件朝向。
+    /// <paramref name="coalesceKey"/> 非空（浮动条按住连发）时同一步不断替换栈顶；键盘单次步进为空，每次按键记一步。
     /// </summary>
-    private void Step(string id, string key, double sign, bool fine = false)
+    private void Step(string id, string key, double sign, bool fine = false, string? coalesceKey = null)
     {
         MarkDirty();
         double d = sign * (fine ? 0.1d : 1d);
         var el = _scene.FindById(id);
         var part = _scene.FindPart(id);
+        bool changed = false;
 
         switch (key)
         {
             case "pos.x":
             case "pos.y":
-                MoveEntityXY(id, key == "pos.x" ? d : 0d, key == "pos.y" ? d : 0d);
+                changed = MoveEntityXY(id, key == "pos.x" ? d : 0d, key == "pos.y" ? d : 0d);
                 break;
 
             case "pos.z":
@@ -1579,12 +1661,18 @@ public sealed partial class MainPage : Page
                     else if (part?.Kind == PartKind.Post)
                     {
                         // 直接调接杆：同轴的同伴一起走
-                        CoaxialAxis.StepPostSlide(_scene, _resolved, postId, d);
+                        double beforeSlide = part.Params.Contains("slide")
+                            ? part.GetDouble("slide")
+                            : (_resolved.Part(postId)?.Slide ?? 0d);
+                        double afterSlide = CoaxialAxis.StepPostSlide(_scene, _resolved, postId, d);
+                        changed = Math.Abs(afterSlide - beforeSlide) > 1e-9;
                     }
                     else if (el is not null && _resolved.Optic(el.Id)?.Traced == true)
                     {
                         // 调已装到接杆上的光学件高度：同轴联动
-                        CoaxialAxis.StepHeight(_scene, _resolved, el.Id, d);
+                        double beforeZ = _resolved.Optic(el.Id)!.Pos.Z;
+                        double afterZ = CoaxialAxis.StepHeight(_scene, _resolved, el.Id, d);
+                        changed = Math.Abs(afterZ - beforeZ) > 1e-9;
                     }
                 }
                 break;
@@ -1596,30 +1684,37 @@ public sealed partial class MainPage : Page
                 {
                     if (!CoaxialGroup.Rotate(_scene, _resolved, id, d, out var rotReason))
                         _statusExtra = rotReason ?? "整组转不动";
+                    else
+                        changed = true;
                     break;
                 }
-                if (el is not null) el.Yaw += d;
-                else if (part?.Kind == PartKind.Mount) part.Params.Set("yaw", part.GetDouble("yaw", 0d) + d);
+                if (el is not null) { el.Yaw += d; changed = true; }
+                else if (part?.Kind == PartKind.Mount) { part.Params.Set("yaw", part.GetDouble("yaw", 0d) + d); changed = true; }
                 break;
             case "pitch":
-                if (el is not null) el.Pitch += d;
+                if (el is not null) { el.Pitch += d; changed = true; }
                 break;
             case "roll":
-                if (el is not null) el.Roll += d;
+                if (el is not null) { el.Roll += d; changed = true; }
                 break;
         }
 
         RealignFixedClamps();
         Refresh(false);
+        if (changed)
+        {
+            if (coalesceKey is not null) _hudGestureChanged = true;   // 浮动条按住连发中，松手时再压入终态
+            CommitChange(coalesceKey);
+        }
     }
 
     /// <summary>平移一个实体：装配体上的零件 / 光学件移动的是装配体根零件，散件移动自己。</summary>
-    private void MoveEntityXY(string id, double dx, double dy)
+    private bool MoveEntityXY(string id, double dx, double dy)
     {
         var (targetId, isPart) = DragTargetFor(id);
         if (isPart)
         {
-            if (_scene.FindPart(targetId) is not { } part) return;
+            if (_scene.FindPart(targetId) is not { } part) return false;
             // 同轴组：只能沿光轴（笼杆）方向滑 → 位移投影到轴方向
             if (_resolved is not null && CoaxialGroup.GroupIdOf(_scene, targetId) is not null)
                 (dx, dy) = CoaxialGroup.AlongAxis(_scene, _resolved, targetId, dx, dy);
@@ -1628,16 +1723,21 @@ public sealed partial class MainPage : Page
                 (float)Math.Clamp(part.Pos.X + dx, -TableHalfX, TableHalfX),
                 (float)Math.Clamp(part.Pos.Y + dy, -TableHalfY, TableHalfY),
                 0f);
+            bool moved = part.Pos.X != (float)ox || part.Pos.Y != (float)oy;
             // 同轴组：主根实际挪了多少，组内其它装配体根跟着挪多少
             ShiftCoaxialGroupPeers(targetId, part.Pos.X - ox, part.Pos.Y - oy);
+            return moved;
         }
         else if (_scene.FindById(targetId) is { } el)
         {
+            double ox = el.Pos.X, oy = el.Pos.Y;
             el.Pos = new Vector3(
                 (float)Math.Clamp(el.Pos.X + dx, -TableHalfX, TableHalfX),
                 (float)Math.Clamp(el.Pos.Y + dy, -TableHalfY, TableHalfY),
                 el.Pos.Z);
+            return el.Pos.X != (float)ox || el.Pos.Y != (float)oy;
         }
+        return false;
     }
 
     /// <summary>同轴组：主根挪了 (dx, dy) 之后，组内其它装配体根也按同一位移平移（钳在板内）。</summary>
@@ -1704,6 +1804,8 @@ public sealed partial class MainPage : Page
         };
         var result = await dialog.ShowAsync();
         if (result != ContentDialogResult.Primary) return;
+        AbortTransientInteractions();   // 清空后旧的零件实例不在场景里：先停掉抓住旧实例的螺丝动画 / 连续微调
+        bool hadAny = _scene.Elements.Count > 0 || _scene.Parts.Count > 0;
         _scene.Elements.Clear();
         _scene.Parts.Clear();
         _selectedId = null;
@@ -1713,5 +1815,6 @@ public sealed partial class MainPage : Page
         Refresh(true);
         _statusExtra = "已清空";
         UpdateStatus();
+        if (hadAny) CommitChange();   // 清空是可撤销的一步（本来就没有东西时不记空步）
     }
 }
