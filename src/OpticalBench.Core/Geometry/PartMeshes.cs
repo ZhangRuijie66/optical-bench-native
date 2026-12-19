@@ -428,6 +428,17 @@ public static class PartMeshes
                 break;
             }
 
+            // 只画官方模型的两类装夹件：滤光片插片（DFM1T3）与 RMS 物镜座（HCS010）。
+            // 它们没有接杆孔，也没有程序化的环 / 卡箍（不能沿用 default 分支的 AddRetainingRing）。
+            case "insert":
+            case "objective":
+            {
+                var key = spec.ModelKey;
+                if (key is null || !official(key, d => (back < 0 ? d.RotateY(180) : d).Bake(basis), null, null))
+                    Head(MeshPrimitives.Box(24, 24, 24), MeshMaterials.Anodized(isDark));   // 兜底
+                break;
+            }
+
             default: // lmr 透镜安装座
             {
                 var key = spec.ModelKey ?? (dOpt > 27 ? "LMR2" : "LMR1");

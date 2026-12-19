@@ -1,7 +1,7 @@
 {
  "source": "Thorlabs 官方 3D CAD (STEP) 模型，经 tools/thorlabs/convert_step_models.py 转换为三角网格",
- "generated": "2026-12-17",
- "totalTris": 325741,
+ "generated": "2026-12-19",
+ "totalTris": 484769,
  "models": {
   "SM1L03": {
    "part": "SM1L03",
@@ -942,6 +942,86 @@
     12.092
    ],
    "volume": 707.3
+  },
+  "K5X1": {
+   "part": "K5X1",
+   "file": "K5X1.step",
+   "material": "black",
+   "verts": 44015,
+   "tris": 42950,
+   "idx16": true,
+   "pos": 6952760,
+   "nrm": 7480940,
+   "idx": 7612988,
+   "bbox": [
+    -25.96,
+    -38.989,
+    -7.143,
+    38.989,
+    26.035,
+    46.133
+   ],
+   "volume": 45354.8
+  },
+  "KC5X1": {
+   "part": "KC5X1",
+   "file": "KC5X1.step",
+   "material": "black",
+   "verts": 88188,
+   "tris": 101178,
+   "idx16": false,
+   "pos": 7870688,
+   "nrm": 8928944,
+   "idx": 9193508,
+   "bbox": [
+    -34.091,
+    -35.179,
+    -3.299,
+    35.179,
+    34.099,
+    36.642
+   ],
+   "volume": 67740.8
+  },
+  "DFM1T3": {
+   "part": "DFM1T3",
+   "file": "DFM1T3.step",
+   "material": "black",
+   "verts": 11862,
+   "tris": 10672,
+   "idx16": true,
+   "pos": 10407644,
+   "nrm": 10549988,
+   "idx": 10585576,
+   "bbox": [
+    -24.897,
+    -20.726,
+    -24.894,
+    24.887,
+    29.116,
+    24.89
+   ],
+   "volume": 41589.2
+  },
+  "HCS010": {
+   "part": "HCS010",
+   "file": "HCS010.step",
+   "material": "black",
+   "verts": 4372,
+   "tris": 4228,
+   "idx16": true,
+   "pos": 10649608,
+   "nrm": 10702072,
+   "idx": 10715188,
+   "bbox": [
+    -15.998,
+    -13.797,
+    -8.996,
+    16.002,
+    12.503,
+    9.004
+   ],
+   "volume": 8597.8
   }
  }
 }

@@ -213,6 +213,10 @@ public static class PartLibrary
                     "PLATFORM" => "棱镜平台",
                     "PLATE" => "屏 / 样品夹持座",
                     "HOUSING" => "光源壳体托架",
+                    "K5X1" => "K5X1 五轴调整架",
+                    "KC5X1" => "KC5X1 五轴调整架",
+                    "DFM1T3" => "DFM1T3 滤光片插片",
+                    "HCS010" => "HCS010 物镜座",
                     _ => entry.Key,
                 };
 
@@ -259,9 +263,10 @@ public static class PartLibrary
             new LibraryGroup("optic", "光学元件", optics, []),
             new LibraryGroup("mount", "镜架 / 安装座", [], [
                 new LibraryGroup("mount.fixed", "透镜座与调整架", In("LMR1", "LMR2", "KM100", "KM200"), []),
+                new LibraryGroup("mount.fiveaxis", "五轴调整架", In("K5X1", "KC5X1"), []),
                 new LibraryGroup("mount.tube", "透镜套管", tubes, []),
-                new LibraryGroup("mount.cage", "笼式", In("CP33", "LCP34", "C4W", "KCB1"), []),
-                new LibraryGroup("mount.special", "专用夹持", In("PLATFORM", "PLATE", "HOUSING"), []),
+                new LibraryGroup("mount.cage", "笼式", In("CP33", "LCP34", "C4W", "KCB1", "DFM1T3"), []),
+                new LibraryGroup("mount.special", "专用夹持", In("PLATFORM", "PLATE", "HOUSING", "HCS010"), []),
             ]),
             new LibraryGroup("support", "支撑结构", [], [
                 new LibraryGroup("support.base", "底座 / 位移台", bases, []),

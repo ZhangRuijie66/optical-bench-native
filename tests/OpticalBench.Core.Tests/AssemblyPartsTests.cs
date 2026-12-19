@@ -576,8 +576,16 @@ public class AssemblyPartsTests
     [Fact]
     public void PreviewFiles_ExistForEveryLibraryItem_BothThemes()
     {
-        const string previewDir = @"D:\光学\optical-bench-native\src\OpticalBench.App\Assets\previews";
-        if (!Directory.Exists(previewDir)) return;   // 仓库外的机器上跳过
+        // 预览图跟着本仓库的 App 资源走：从测试程序集（…/tests/OpticalBench.Core.Tests/bin/<cfg>/<tfm>）往上找到
+        // 含 OpticalBench.slnx 的仓库根，不进主仓库 / 别的 worktree。找不到就跳过（仓库外的机器上）。
+        string? previewDir = null;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (!File.Exists(Path.Combine(dir.FullName, "OpticalBench.slnx"))) continue;
+            previewDir = Path.Combine(dir.FullName, "src", "OpticalBench.App", "Assets", "previews");
+            break;
+        }
+        if (previewDir is null || !Directory.Exists(previewDir)) return;   // 仓库外的机器上跳过
 
         foreach (var item in PartLibrary.Catalog)
         {

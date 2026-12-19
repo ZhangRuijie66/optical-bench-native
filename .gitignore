@@ -24,3 +24,7 @@ artifacts/
 
 
 dist/
+
+# Python 字节码缓存（脚本 import 时生成）
+__pycache__/
+*.pyc
