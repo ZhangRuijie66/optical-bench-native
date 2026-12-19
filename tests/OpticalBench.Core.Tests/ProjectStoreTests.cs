@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Model;
 using OpticalBench.Core.Projects;
@@ -351,5 +352,164 @@ public class ProjectStoreTests : IDisposable
         var names = Directory.GetFiles(_store.TrashDirectory).Select(Path.GetFileName).ToArray();
         Assert.Contains(info.Id + ".json", names);
         Assert.Contains(names, n => n is not null && n.StartsWith(info.Id + ".json.", StringComparison.Ordinal));
+    }
+
+    // ── P0：项目 id 以文件名为准（内容里的 project.id 只作历史遗留、不参与寻址）────
+
+    /// <summary>
+    /// 在项目目录里手写一个「文件名是 fileName、内容 project.id 是 contentId」的项目文件
+    /// （模拟用户在资源管理器里改过文件名，或旧版本把内容 id 写乱了）。
+    /// name / createdAt / modifiedAt / 计数 / 桌面尺寸仍写在 project 块里，用来确认显示信息照旧从内容读。
+    /// </summary>
+    private string WriteProjectWithContentId(string fileName, string contentId, string name)
+    {
+        Directory.CreateDirectory(_dir);
+        var scene = new Scene { Table = TableSpec.Default.WithSize(1500, 1000) };
+        scene.Add(ElementLibrary.Create("lens", scene));
+        scene.Add(ElementLibrary.Create("mirror", scene));
+        var created = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var modified = new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero);
+        var node = JsonNode.Parse(SceneJson.Save(scene))!.AsObject();
+        node["project"] = new JsonObject
+        {
+            ["id"] = contentId,
+            ["name"] = name,
+            ["createdAt"] = created.ToString("o"),
+            ["modifiedAt"] = modified.ToString("o"),
+            ["elements"] = 2,
+            ["parts"] = 0,
+            ["tableX"] = 1500,
+            ["tableY"] = 1000,
+        };
+        var path = Path.Combine(_dir, fileName + ".json");
+        File.WriteAllText(path, node.ToJsonString());
+        return path;
+    }
+
+    [Fact]
+    public void List_ContentIdDiffersFromFileName_UsesFileNameAsId_AndKeepsDisplayInfo()
+    {
+        WriteProjectWithContentId("renamed", "stale-id-xyz", "显示名");
+        Assert.False(File.Exists(Path.Combine(_dir, "stale-id-xyz.json")));   // 只有「文件名」那份存在
+
+        var one = Assert.Single(_store.List());
+        Assert.Equal("renamed", one.Id);                                      // Id 以文件名为准，不是内容 id
+        Assert.False(one.IsCorrupt);
+        // 显示信息照旧从 project 块读
+        Assert.Equal("显示名", one.Name);
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), one.CreatedAt);
+        Assert.Equal(new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero), one.ModifiedAt);
+        Assert.Equal(2, one.ElementCount);
+        Assert.Equal(0, one.PartCount);
+        Assert.Equal(1500f, one.TableSizeX);
+        Assert.Equal(1000f, one.TableSizeY);
+    }
+
+    [Fact]
+    public void Open_And_OpenWithWarnings_ContentIdDiffersFromFileName_WorkByFileName()
+    {
+        var path = WriteProjectWithContentId("renamed", "stale-id-xyz", "显示名");
+
+        var (meta, scene) = _store.Open("renamed");                            // 按文件名 id 打得开
+        Assert.Equal("renamed", meta.Id);
+        Assert.Equal("显示名", meta.Name);
+        Assert.Equal(2, meta.ElementCount);
+        Assert.Equal(2, scene.Elements.Count);
+        Assert.Equal(1500f, scene.Table.SizeX);
+
+        var (wmeta, wscene, warnings) = _store.OpenWithWarnings("renamed");
+        Assert.Equal("renamed", wmeta.Id);
+        Assert.Equal("显示名", wmeta.Name);
+        Assert.Equal(2, wmeta.ElementCount);
+        Assert.Equal(2, wscene.Elements.Count);
+        Assert.Empty(warnings);
+        Assert.True(File.Exists(path));                                       // 打开不会改动文件
+    }
+
+    [Fact]
+    public void Delete_ContentIdDiffersFromFileName_MovesFileIntoTrash()
+    {
+        var path = WriteProjectWithContentId("renamed", "stale-id-xyz", "显示名");
+
+        _store.Delete("renamed");                                              // 按文件名 id 删得掉
+
+        Assert.False(File.Exists(path));
+        Assert.Empty(_store.List());
+        Assert.True(Directory.Exists(_store.TrashDirectory));
+        Assert.Contains(Directory.GetFiles(_store.TrashDirectory), f => Path.GetFileName(f) == "renamed.json");
+    }
+
+    [Fact]
+    public void Rename_ContentIdDiffersFromFileName_SucceedsAndNormalizesContentId()
+    {
+        var path = WriteProjectWithContentId("renamed", "stale-id-xyz", "旧名字");
+        var before = JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("elements").GetArrayLength();
+
+        var renamed = _store.Rename("renamed", "新名字");                       // 按文件名 id 改得动
+        Assert.Equal("renamed", renamed.Id);
+        Assert.Equal("新名字", renamed.Name);
+
+        // 自愈：写回时内容里的 project.id 被归一为文件名 id，name 更新，场景内容不动
+        using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+        {
+            var project = doc.RootElement.GetProperty("project");
+            Assert.Equal("renamed", project.GetProperty("id").GetString());
+            Assert.Equal("新名字", project.GetProperty("name").GetString());
+            Assert.Equal(before, doc.RootElement.GetProperty("elements").GetArrayLength());
+        }
+
+        var one = Assert.Single(_store.List());
+        Assert.Equal("renamed", one.Id);
+        Assert.Equal("新名字", one.Name);
+        var (meta, back) = _store.Open("renamed");
+        Assert.Equal("renamed", meta.Id);
+        Assert.Equal("新名字", meta.Name);
+        Assert.Equal(2, back.Elements.Count);
+    }
+
+    [Fact]
+    public void List_BrokenMain_WithBakContentIdMismatched_UsesMainFileNameAsId()
+    {
+        // 主文件写坏；.bak 内容可读，但里面的 project.id 与文件名不一致（历史遗留）
+        var path = WriteProjectWithContentId("renamed", "stale-id-xyz", "备份里的名字");
+        File.Copy(path, ProjectStore.BackupPathFor(path));
+        File.WriteAllText(path, "{ 主文件坏了");
+
+        var one = Assert.Single(_store.List());
+        Assert.False(one.IsCorrupt);
+        Assert.Equal("renamed", one.Id);        // 既不是内容 id，也不是 "renamed.json"
+        Assert.Equal("备份里的名字", one.Name);
+        Assert.Equal(2, one.ElementCount);
+        Assert.Equal(1500f, one.TableSizeX);
+
+        // 打开走 .bak 回退时，元信息 Id 同样是主文件名
+        var (meta, scene, _) = _store.OpenWithWarnings("renamed");
+        Assert.Equal("renamed", meta.Id);
+        Assert.Equal("备份里的名字", meta.Name);
+        Assert.Equal(2, scene.Elements.Count);
+    }
+
+    [Fact]
+    public void ContentIdMatchesFileName_BehaviorUnchanged()
+    {
+        WriteProjectWithContentId("same", "same", "一致项目");
+
+        var one = Assert.Single(_store.List());
+        Assert.Equal("same", one.Id);
+        Assert.Equal("一致项目", one.Name);
+        Assert.Equal(2, one.ElementCount);
+
+        var (meta, scene) = _store.Open("same");
+        Assert.Equal("same", meta.Id);
+        Assert.Equal("一致项目", meta.Name);
+        Assert.Equal(2, scene.Elements.Count);
+
+        var renamed = _store.Rename("same", "改名后");
+        Assert.Equal("same", renamed.Id);
+        Assert.Equal("改名后", renamed.Name);
+        using var doc = JsonDocument.Parse(File.ReadAllText(_store.PathFor("same")));
+        var project = doc.RootElement.GetProperty("project");
+        Assert.Equal("same", project.GetProperty("id").GetString());
+        Assert.Equal("改名后", project.GetProperty("name").GetString());
     }
 }

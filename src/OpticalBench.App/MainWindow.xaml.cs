@@ -45,13 +45,27 @@ public sealed partial class MainWindow : Window
     /// WinAppSDK 2.7.2 的 AppWindowClosingEventArgs 只有 Cancel、没有 GetDeferral，
     /// 因此用 _closeAllowed 标记让确认后的第二次 Closing 直接放行。
     /// <para>
-    /// _confirmingClose 防重入：确认框开着时用户再点一次关闭，不能再起一个确认框
-    /// （WinUI 同时只允许一个 ContentDialog，第二个会抛异常）。
+    /// _confirmingClose 防重入：确认框开着时用户再点一次关闭，必须同样 Cancel 拦住本次关闭，
+    /// 不能绕过确认框直接关窗（即使场景此时已被失焦自动保存变干净，也要让原确认框继续有效）；
+    /// 同时不能再起一个确认框（WinUI 同时只允许一个 ContentDialog，第二个会抛异常）。
     /// </para>
     /// </summary>
     private void OnAppWindowClosing(object? sender, AppWindowClosingEventArgs args)
     {
-        if (App.SuppressClosePrompt || _closeAllowed || _confirmingClose || !Page.IsDirty) return;
+        // 主动更新退出、或确认流程已走完并显式 Close()：放行，不弹框、不自动保存。
+        if (App.SuppressClosePrompt || _closeAllowed) return;
+
+        // 确认框开着：本次关闭一律拦住，窗口保持打开，不再依赖 IsDirty，也不重入确认流程。
+        if (_confirmingClose)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        // 没有未保存修改且未在确认中：放行。
+        if (!Page.IsDirty) return;
+
+        // 脏且未在确认中：拦住本次关闭，异步起确认框。
         args.Cancel = true;
         _confirmingClose = true;
         _ = ConfirmCloseAsync();

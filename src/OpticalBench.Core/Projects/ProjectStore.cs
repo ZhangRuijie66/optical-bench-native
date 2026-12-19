@@ -33,6 +33,8 @@ public sealed record ProjectInfo(
 /// 项目库：一个项目 = 一个 JSON 文件（<c>&lt;id&gt;.json</c>）。
 /// 文件内容与原来的存档完全兼容（app / version / table / parts / elements），
 /// 只是多了一个 <c>project</c> 元信息块（id / name / createdAt / modifiedAt / 计数）。
+/// <para>项目 id 一律以文件名为准（<c>Path.GetFileNameWithoutExtension</c>），内容里的
+/// <c>project.id</c> 只作历史遗留、不参与寻址——用户在资源管理器里改了文件名，项目照样能打开 / 改名 / 删除。</para>
 /// 负责：列出 / 新建 / 打开 / 保存 / 改名 / 删除。
 /// </summary>
 public sealed class ProjectStore
@@ -121,13 +123,16 @@ public sealed class ProjectStore
 
     /// <summary>
     /// 读元信息：先试主文件，失败回退 .bak。返回 null 且 corrupt=true 表示两个都读不出来。
+    /// <para>id 一律取主文件名（<c>Path.GetFileNameWithoutExtension(path)</c>），
+    /// 回退读 <c>&lt;id&gt;.json.bak</c> 时也传同一个 id（不能拿 .bak 文件名去推，否则会多出 ".json"）。</para>
     /// </summary>
     private static ProjectInfo? ReadInfoWithFallback(string path, out bool corrupt)
     {
         corrupt = false;
-        if (TryReadInfo(path, out var info)) return info;
+        var id = Path.GetFileNameWithoutExtension(path);
+        if (TryReadInfo(path, id, out var info)) return info;
         var bak = BackupPathFor(path);
-        if (File.Exists(bak) && TryReadInfo(bak, out var bakInfo)) return bakInfo;
+        if (File.Exists(bak) && TryReadInfo(bak, id, out var bakInfo)) return bakInfo;
         corrupt = true;
         return null;
     }
@@ -173,12 +178,16 @@ public sealed class ProjectStore
         var now = DateTimeOffset.UtcNow;
         var created = now;
         var path = PathFor(id);
-        if (File.Exists(path) && TryReadInfo(path, out var old)) created = old.CreatedAt;
+        if (File.Exists(path) && TryReadInfo(path, id, out var old)) created = old.CreatedAt;
         WriteAtomic(path, Compose(id, name, created, now, scene));
         return new ProjectInfo(id, name, created, now, scene.Elements.Count, scene.Parts.Count, scene.Table.SizeX, scene.Table.SizeY);
     }
 
-    /// <summary>给项目改名（不动场景内容和修改时间）。主文件坏了时用 .bak 的内容改名。</summary>
+    /// <summary>
+    /// 给项目改名（不动场景内容和修改时间）。主文件坏了时用 .bak 的内容改名。
+    /// 写回时把内容里的 <c>project.id</c> 归一为当前传入的 <paramref name="id"/>（文件名 id），
+    /// 让历史遗留的坏文件在改名后内容与文件名重新一致。
+    /// </summary>
     public ProjectInfo Rename(string id, string name)
     {
         string path = PathFor(id);
@@ -188,7 +197,11 @@ public sealed class ProjectStore
             throw new InvalidOperationException("项目文件已损坏，无法改名");
         var node = JsonNode.Parse(json)?.AsObject()
                    ?? throw new InvalidOperationException("项目文件已损坏，无法改名");
-        if (node["project"] is JsonObject pj) pj["name"] = name;
+        if (node["project"] is JsonObject pj)
+        {
+            pj["name"] = name;
+            pj["id"] = id;   // 归一：内容 id 以文件名为准，修复历史上被写乱的 project.id
+        }
         else
             node["project"] = new JsonObject
             {
@@ -345,11 +358,17 @@ public sealed class ProjectStore
         return node.ToJsonString(WriteOptions);
     }
 
-    /// <summary>从项目文件里读出元信息；不是合法 JSON 对象时返回 false。</summary>
-    private static bool TryReadInfo(string path, out ProjectInfo info)
+    /// <summary>
+    /// 从项目文件里读出元信息；不是合法 JSON 对象时返回 false。
+    /// <para><c>Id</c> 一律以文件名为准，由调用方用 <c>Path.GetFileNameWithoutExtension(主文件路径)</c> 传入
+    /// （<paramref name="path"/> 可能是 .bak 回退文件，<paramref name="id"/> 仍是主文件名），
+    /// 内容里的 <c>project.id</c> 只作历史遗留、不参与寻址（不再覆盖文件名推出的 id）。
+    /// 其余显示信息（name / createdAt / modifiedAt / 计数 / 桌面尺寸）仍照旧从 <c>project</c> 块读取。
+    /// .bak 回退走同一函数，回退时 id 仍取主文件名（不会变成「xxx.json」）。</para>
+    /// </summary>
+    private static bool TryReadInfo(string path, string id, out ProjectInfo info)
     {
         info = default!;
-        string id = Path.GetFileNameWithoutExtension(path);
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
@@ -364,8 +383,7 @@ public sealed class ProjectStore
 
             if (root.TryGetProperty("project", out var p) && p.ValueKind == JsonValueKind.Object)
             {
-                if (p.TryGetProperty("id", out var v) && v.ValueKind == JsonValueKind.String &&
-                    !string.IsNullOrWhiteSpace(v.GetString())) id = v.GetString()!;
+                // 注意：不读 project.id——id 以文件名为准，内容里的 project.id 只作历史遗留、不参与寻址。
                 if (p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(n.GetString())) name = n.GetString()!;
                 if (p.TryGetProperty("createdAt", out var c) && c.ValueKind == JsonValueKind.String &&

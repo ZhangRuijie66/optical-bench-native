@@ -68,8 +68,16 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 ## 更新模块
 
 - 门户页有「检查更新」按钮（每次进门户也会静默查一次 GitHub Releases 的 latest；有新版时按钮就变成「发现新版本 vX.Y.Z，点此更新」）。
-- 比较语义化版本（`OpticalBench.Core.Updates.AppVersion.Current` 对 release 的 `tag_name`）；新版本弹更新说明，点「下载并更新」→ 下载 `OpticalBench-win-x64-*.zip` 到 `%LOCALAPPDATA%\OpticalBench\updates` → 程序退出，由 PowerShell 脚本解压覆盖程序目录并重新启动（开发构建 `bin\` 下不自动覆盖，只把包下载下来并给出路径）。
-- 发版：改 `AppVersion.Current`（与 csproj 的 `<Version>`）→ 提交推送 → `pwsh tools\release.ps1 -Version 1.0.0 -Notes "…"`（跑 publish -Zip、打 tag `v1.0.0`、`gh release create` 上传 `OpticalBench-win-x64-v1.0.0.zip`）。
+- 比较语义化版本（`OpticalBench.Core.Updates.AppVersion.Current` 对 release 的 `tag_name`）；新版本弹更新说明，点「下载并更新」→ 下载 `OpticalBench-win-x64-*.zip` 到 `%LOCALAPPDATA%\OpticalBench\updates` → **App 内先用该 release 资产自带的 `digest` 做 SHA-256 fail-closed 校验**（缺 digest / 校验失败 / 格式不对一律停止更新并提示）→ 把与 App 同级的单文件更新器 `OpticalBench.Updater.exe` 复制到临时目录并按契约启动（`--zip --target --digest --restart --wait-pid --log`）→ 本进程退出（置 `App.SuppressClosePrompt`，不弹未保存确认）→ 更新器自行校验、解压（防路径穿越）、覆盖安装目录（失败回滚）并重启 App。开发构建（`bin\` 下）只下载不覆盖；**找不到更新器时只提示「请到发布页手动下载安装」，不替换任何文件**（v1.0.0 的包因此拿不到自动更新，见下节）。
+- 发版：改 `AppVersion.Current`（与 csproj 的 `<Version>`）→ 提交推送 → `pwsh tools\release.ps1 -Version 1.0.1 -Notes "…"`（跑 publish -Zip、打 tag、`gh release create` 上传；脚本会先校验 zip 里必须同时有 `OpticalBench.Updater.exe` 与 `OpticalBench.App.exe`，否则拒绝发版）。
+
+---
+
+## 从 v1.0.0 升级
+
+v1.0.0 的安装包里**没有** `OpticalBench.Updater.exe`，而 v1.0.1 的自动更新必须先有这个更新器——找不到时只会提示「找不到更新器…请到发布页手动下载安装」，不会替换任何文件；v1.0.0 自带的旧更新路径又是无 SHA-256 校验、无备份、无回滚的直接覆盖。因此 **v1.0.0 存量用户拿不到任何自动修复，必须手动下载 v1.0.1 安装包覆盖重装**（项目文件在 `我的文档\OpticalBench\Projects`，重装不动它们）。
+
+重装步骤、版本确认方法、常见疑问与已知限制见 **[docs/升级说明_v1.0.0用户到v1.0.1.md](docs/升级说明_v1.0.0用户到v1.0.1.md)**。
 
 ---
 
