@@ -339,6 +339,7 @@ public sealed partial class MainPage
         Refresh(true);
         FitView();
         UpdateStatus();
+        CommitChange();
     }
 
     private void BuildPartProps(Part part)
@@ -348,11 +349,15 @@ public sealed partial class MainPage
 
         PropsHost.Children.Add(GroupHeader("名称"));
         var nameBox = new TextBox { Text = part.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        // 同一输入会话（获得焦点到失焦）同 key：逐字输入只替换栈顶，整次改名 = 一步。
+        string? nameEditKey = null;
+        nameBox.GotFocus += (_, _) => nameEditKey = NewGestureKey($"name:part:{part.Id}");
         nameBox.TextChanged += (_, _) =>
         {
             MarkDirty();
             part.Name = nameBox.Text;
             RebuildPartList();
+            CommitChange(nameEditKey ??= NewGestureKey($"name:part:{part.Id}"));
         };
         var nameRow = FieldRow("");
         nameRow.Children.Add(nameBox);
@@ -401,6 +406,7 @@ public sealed partial class MainPage
                 if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
+                CommitChange();
             });
             AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
@@ -415,6 +421,7 @@ public sealed partial class MainPage
                 if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
+                CommitChange();
             });
         }
 
@@ -428,6 +435,7 @@ public sealed partial class MainPage
                 if (locked) return;
                 CoaxialAxis.SetPostSlide(_scene, _resolved!, part.Id, v);   // 同轴的同伴一起动
                 Refresh(false);
+                CommitChange();
             });
             NoteLine(locked
                 ? "支架的锁紧螺丝拧着：先松开才能调高度"
@@ -441,6 +449,7 @@ public sealed partial class MainPage
             {
                 part.Params.Set("yaw", v);
                 Refresh(false);
+                CommitChange();
             });
         }
 
@@ -451,6 +460,7 @@ public sealed partial class MainPage
             {
                 part.Params.Set("angle", v);
                 Refresh(false);
+                CommitChange();
             });
         }
 
@@ -517,6 +527,7 @@ public sealed partial class MainPage
                 CoaxialGroup.SetLinked(_scene, entityId, on);
                 _statusExtra = on ? "同轴联动已开：拖动 / 步进任一条，整组一起平移" : "同轴联动已关：只动当前这一条装配体";
                 UpdateStatus();
+                CommitChange();   // 联动开关存在零件参数里（随快照走）：开 / 关都可撤销
             };
             PropsHost.Children.Add(linkBox);
 
@@ -537,6 +548,7 @@ public sealed partial class MainPage
                 if (n > 0) MarkDirty();
                 _statusExtra = n > 0 ? $"已把 {n} 条同轴装配体编成一组（联动默认关：要整组动请勾选「整组联动」）" : "没有可以编组的同轴装配体";
                 Refresh(true);
+                if (n > 0) CommitChange();
             });
         }
         if (gid is not null)
@@ -547,6 +559,7 @@ public sealed partial class MainPage
                 MarkDirty();
                 _statusExtra = $"已解散同轴组（{n} 条装配体各自独立）";
                 Refresh(true);
+                if (n > 0) CommitChange();
             });
         }
     }
@@ -563,6 +576,7 @@ public sealed partial class MainPage
         MarkDirty();
         _statusExtra = $"整组绕竖直轴转了 {deg:+0;-0}°";
         Refresh(true);
+        CommitChange();
     }
 
     /// <summary>
@@ -583,6 +597,7 @@ public sealed partial class MainPage
             _statusExtra = $"笼杆两端各伸出 {v:0.#} mm（穿进去 / 穿出来）";
             Refresh(false);
             UpdateStatus();
+            CommitChange();
         });
     }
 
@@ -623,6 +638,7 @@ public sealed partial class MainPage
             _statusExtra = $"已把 {part.Name} 装到 {target.Name} 上";
             SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
+            CommitChange();
         });
     }
 
@@ -679,10 +695,13 @@ public sealed partial class MainPage
                 row.Children.Add(plus);
                 var reset = SmallStepButton("归零", $"{def.Label} 归零", () =>
                 {
+                    double before = PartAdjustments.Value(part, def);
                     PartAdjustments.Reset(part, def);
+                    double after = PartAdjustments.Value(part, def);
                     MarkDirty();
-                    _statusExtra = DescribeAdjust(part, def, PartAdjustments.Value(part, def));
+                    _statusExtra = DescribeAdjust(part, def, after);
                     Refresh(true);
+                    if (after != before) CommitChange();   // 本来就在出厂值时不记空步
                 });
                 reset.Margin = new Thickness((double)App.Current.Resources["ObSpacingXS"], 0, 0, 0);
                 row.Children.Add(reset);
@@ -712,10 +731,12 @@ public sealed partial class MainPage
     /// <summary>面板上拧一格（与在 3D 里点螺丝同一个入口）。</summary>
     private void ApplyAdjust(Part part, AdjustmentDef def, int steps)
     {
+        double before = PartAdjustments.Value(part, def);
         double value = PartAdjustments.Nudge(part, def, steps);
         MarkDirty();
         _statusExtra = DescribeAdjust(part, def, value);
         Refresh(true);
+        if (value != before) CommitChange();   // −/＋ 每点一下是一步；已到量程边界没变时不记空步
     }
 
     /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗；还要重新过一遍装配规则（插片 DFM1T3 只能插在 C4W 里）。</summary>
@@ -754,6 +775,7 @@ public sealed partial class MainPage
         MarkDirty();
         _statusExtra = $"已换成 {PartLibrary.Get(nextKey).Label}";
         Refresh(true);
+        CommitChange();
         return true;
     }
 
@@ -764,12 +786,15 @@ public sealed partial class MainPage
 
         PropsHost.Children.Add(GroupHeader("名称"));
         var nameBox = new TextBox { Text = el.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        string? nameEditKey = null;
+        nameBox.GotFocus += (_, _) => nameEditKey = NewGestureKey($"name:optic:{el.Id}");
         nameBox.TextChanged += (_, _) =>
         {
             MarkDirty();
             el.Name = nameBox.Text;
             if (_huds.TryGetValue(el.Id, out var hud)) hud.SetName(el.Name);
             RebuildElementList();
+            CommitChange(nameEditKey ??= NewGestureKey($"name:optic:{el.Id}"));
         };
         var nameRow = FieldRow("");
         nameRow.Children.Add(nameBox);
@@ -801,17 +826,34 @@ public sealed partial class MainPage
             {
                 el.Pos = new Vector3((float)v, el.Pos.Y, el.Pos.Z);
                 Refresh(false);
+                CommitChange();
             });
             AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
             {
                 el.Pos = new Vector3(el.Pos.X, (float)v, el.Pos.Z);
                 Refresh(false);
+                CommitChange();
             });
         }
         AddOpticHeightRow(el);
-        AddNumber(PropsHost, "方位角", el.Yaw, "°", 1, null, null, v => el.Yaw = v);
-        AddNumber(PropsHost, "俯仰角", el.Pitch, "°", 1, null, null, v => el.Pitch = v);
-        AddNumber(PropsHost, "滚转", el.Roll, "°", 1, null, null, v => el.Roll = v);
+        AddNumber(PropsHost, "方位角", el.Yaw, "°", 1, null, null, v =>
+        {
+            el.Yaw = v;
+            Refresh(false);
+            CommitChange();
+        });
+        AddNumber(PropsHost, "俯仰角", el.Pitch, "°", 1, null, null, v =>
+        {
+            el.Pitch = v;
+            Refresh(false);
+            CommitChange();
+        });
+        AddNumber(PropsHost, "滚转", el.Roll, "°", 1, null, null, v =>
+        {
+            el.Roll = v;
+            Refresh(false);
+            CommitChange();
+        });
 
         // 光学参数（结构件现在由零件决定，不再出现在这里）
         var schema = ElementSchemas.Get(el.Type);
@@ -831,7 +873,13 @@ public sealed partial class MainPage
                 IsChecked = el.GetBool("showImage", true),
                 FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
             };
-            chk.Click += (_, _) => { MarkDirty(); el.Params.Set("showImage", chk.IsChecked == true); };
+            chk.Click += (_, _) =>
+            {
+                MarkDirty();
+                el.Params.Set("showImage", chk.IsChecked == true);
+                Refresh(false);
+                CommitChange();
+            };
             PropsHost.Children.Add(chk);
         }
     }
@@ -850,6 +898,7 @@ public sealed partial class MainPage
             if (locked) return;
             CoaxialAxis.SetHeight(_scene, _resolved!, el.Id, v);   // 同轴的接杆一起等高
             Refresh(false);
+            CommitChange();
         });
         NoteLine(locked
             ? "接杆支架的锁紧螺丝拧着：先松开才能调高度"
@@ -890,6 +939,7 @@ public sealed partial class MainPage
             _statusExtra = $"已把 {el.Name} 装进 {mount.Name}";
             SnapNewlyTraced(TracedOpticIds());
             Refresh(true);
+            CommitChange();
         });
     }
 
@@ -936,6 +986,7 @@ public sealed partial class MainPage
             _statusExtra = $"已把 {el.Name} 装进新配的 {created.Name}，并接到 {post.Name} 上";
             SnapNewlyTraced(tracedBefore);
             Refresh(true);
+            CommitChange();
         });
     }
 
@@ -1055,10 +1106,13 @@ public sealed partial class MainPage
                     Height = (double)App.Current.Resources["ObHeightControl"],
                 };
                 if (spec.Key == "color") _colorBox = text;
+                // 文本参数（如颜色十六进制）逐字输入：同一焦点会话同 key，整次输入只占一步。
+                string? textEditKey = null;
+                text.GotFocus += (_, _) => textEditKey = NewGestureKey($"spec:{spec.Key}:{el.Id}");
                 text.TextChanged += (_, _) =>
                 {
                     el.Params.Set(spec.Key, text.Text);
-                    AfterSpecChange(el, spec.Key);
+                    AfterSpecChange(el, spec.Key, textEditKey ??= NewGestureKey($"spec:{spec.Key}:{el.Id}"));
                 };
                 row.Children.Add(text);
                 break;
@@ -1226,11 +1280,23 @@ public sealed partial class MainPage
             {
                 hud = new FloatingElementControl { ElementId = el.Id };
                 hud.DeselectRequested += id => { if (_selectedId == id) Select(null); };
-                hud.StepRequested += (id, key, delta, fine) => Step(id, key, delta, fine);
+                hud.StepRequested += (id, key, delta, fine) => Step(id, key, delta, fine, _hudGestureKey);
                 hud.HoldChanged += holding =>
                 {
                     _hudFrozen = holding;
-                    if (!holding) Refresh(false);
+                    if (holding)
+                    {
+                        // 按住步进（RepeatButton 连发）= 一个手势：同一 key 连续替换栈顶，松手只占一步。
+                        _hudGestureKey = NewGestureKey($"hud:{el.Id}");
+                        _hudGestureChanged = false;
+                    }
+                    else
+                    {
+                        Refresh(false);
+                        if (_hudGestureChanged && _hudGestureKey is not null) CommitChange(_hudGestureKey);   // 松手终态压入同一步
+                        _hudGestureKey = null;
+                        _hudGestureChanged = false;
+                    }
                 };
                 HudCanvas.Children.Add(hud);
                 _huds[el.Id] = hud;

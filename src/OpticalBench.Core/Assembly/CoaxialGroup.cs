@@ -283,14 +283,18 @@ public static class CoaxialGroup
             foreach (var part in Subtree(scene, root.Id))
                 if (part.Kind == PartKind.Mount)
                     part.Params.Set("yaw", part.GetDouble("yaw", 0d) + deltaDeg);
-            // 光学件方位角
+            // 光学件方位角：只在**基准**朝向（el.Yaw）上累加增量，和上面镜架零件那一路口径一致。
+            // 不能写成 el.Yaw = o.Yaw + deltaDeg：o 是解析后的朝向，里面已经含了底座旋转台的继承旋转
+            // （AssemblyResolver.InheritedYaw）与镜架偏摆螺丝微调（adjYaw）；把解析值写回基准会把它们
+            // 固化进基准，下次解析再叠加一次 → 每转一次角度就漂移一次，且不可逆。
+            // Pitch / Roll 这里不动：整组绕竖直轴转 δ 时 Rz(δ)·Rz(yaw)·Ry(pitch)·Rx(roll)
+            // = Rz(yaw+δ)·Ry(pitch)·Rx(roll)，只有 yaw 变；它们也从未被写回基准，不存在同样的漂移。
             foreach (var el in scene.Elements)
             {
                 if (el.MountPartId is null) continue;
                 if (!string.Equals(AssemblyResolver.RootOf(scene, el.MountPartId), root.Id, StringComparison.Ordinal)) continue;
-                var o = resolved.Optic(el.Id);
-                if (o is null) continue;
-                el.Yaw = o.Yaw + deltaDeg;
+                if (resolved.Optic(el.Id) is null) continue;
+                el.Yaw += deltaDeg;
             }
         }
         return true;

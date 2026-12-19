@@ -1,0 +1,125 @@
+name: CI
+
+# 触发条件：
+#   - 任意分支 push（含 main）与指向 main 的 PR → verify 门禁
+#   - push tag v* → verify 门禁，通过后 release 自动发版
+#   - workflow_dispatch → 手动重跑 verify（release 仍只在 tag push 时运行）
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 默认只读；只有 release 作业按需提升为 contents: write（创建 Release 需要）。
+permissions:
+  contents: read
+
+# windows-latest 的 Python 3.11 默认 stdout 是 cp1252，build_tokens.py --check 打印中文会
+# UnicodeEncodeError；强制 UTF-8 让它正常跑完 42 项对比度校验（脚本本身与校验逻辑不改）。
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+
+# 同一 ref 上只保留最新一次运行：PR 的新提交会取消旧运行；分支 push / tag 发版不取消。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # verify：构建整个解决方案（含 WinUI 3 App）→ 跑全部测试 → 校验设计 token。
+  # 任一步非零退出即作业失败，release 依赖它通过。
+  # ---------------------------------------------------------------------------
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: 环境自检
+        shell: pwsh
+        run: |
+          dotnet --version
+          dotnet --list-sdks
+          python --version
+          $profileDotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
+          Write-Host "USERPROFILE\.dotnet\dotnet.exe 存在: $(Test-Path -LiteralPath $profileDotnet)"
+
+      - name: 构建（Debug）
+        shell: pwsh
+        run: dotnet build OpticalBench.slnx -c Debug
+
+      - name: 测试（Debug）
+        shell: pwsh
+        run: dotnet test OpticalBench.slnx -c Debug
+
+      - name: 设计 token 对比度校验
+        shell: pwsh
+        run: python tools/build_tokens.py --check
+
+  # ---------------------------------------------------------------------------
+  # release：只在 push tag v* 且 verify 成功后运行。
+  # tag 已由推送创建 → release.ps1 必须带 -SkipPush（不推 main、不推 tag），
+  # 由 GH_TOKEN=GITHUB_TOKEN 让 gh 在该 tag 上创建 Release 并上传便携包。
+  # 发版说明：docs/release-notes/<tag>.md 存在 → -NotesFile；否则 -GenerateNotes。
+  # ---------------------------------------------------------------------------
+  release:
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码（完整历史与标签，供 release.ps1 核对已有 tag）
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 安装 .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: 构建便携包并发布 GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # PowerShell 里环境变量要写 $env:TAG，不能像 bash 那样直接 $TAG。
+          $tag = $env:TAG
+          if (-not $tag) { throw 'TAG 环境变量为空' }
+          $version = $tag -replace '^v', ''
+          $notesPath = "docs/release-notes/$tag.md"
+          $releaseArgs = @('-Version', $version, '-SkipPush')
+          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+            Write-Host "==> 发版说明：使用仓库内 $notesPath（-NotesFile）"
+            $releaseArgs += @('-NotesFile', $notesPath)
+          } else {
+            Write-Host "==> 发版说明：未找到 $notesPath，使用 GitHub 自动生成（-GenerateNotes）"
+            $releaseArgs += '-GenerateNotes'
+          }
+          Write-Host "==> pwsh -NoProfile -File tools/release.ps1 $($releaseArgs -join ' ')"
+          pwsh -NoProfile -File tools/release.ps1 @releaseArgs
+          if ($LASTEXITCODE -ne 0) { throw "release.ps1 失败（退出码 $LASTEXITCODE）" }

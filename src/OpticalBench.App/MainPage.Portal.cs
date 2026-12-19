@@ -283,6 +283,7 @@ public sealed partial class MainPage
 
     private void ApplyOpenedProject(string id, string name, Scene scene, IReadOnlyList<string>? warnings = null)
     {
+        AbortTransientInteractions();        // 上一个场景里的螺丝动画 / 按住微调抓着旧对象，先停掉
         CoaxialGroup.ClearAllLinks(scene);   // 联动是本次会话的可选项：打开项目一律默认关（只动当前这一条）
         _scene = scene;
         _geometryCache.Clear();              // 场景整体替换：几何 memo 缓存必须丢弃（P0-6）
@@ -297,6 +298,7 @@ public sealed partial class MainPage
         Refresh(true);
         UpdateProjectTitle();
         MarkClean();   // 打开 / 新建 / 导入后的初始状态是「已保存」
+        ResetHistoryBaseline();   // 新建 / 打开 / 导入：清空历史，把当前（已解析的）场景记为基线
         // 计数由 UpdateStatus() 固定拼一次，这里不再重复（P0-3）。
         string warn = warnings is null ? "" : FormatWarnings(warnings);
         _statusExtra = $"已打开项目「{name}」" + (warn.Length > 0 ? $" · 读档提示：{warn}" : "");
@@ -335,7 +337,7 @@ public sealed partial class MainPage
             {
                 var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
                 _currentProjectName = info.Name;
-                MarkClean();
+                MarkClean();   // 回到门户前自动保存：只更新已保存签名、标干净，保留撤销历史（只有显式保存才重置基线）
             }
             catch (Exception ex)
             {
