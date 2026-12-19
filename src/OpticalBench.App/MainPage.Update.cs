@@ -219,7 +219,21 @@ public sealed partial class MainPage
             return "该发布没有提供校验值，无法保证完整性，请到发布页手动下载。";
 
         if (!UpdateIntegrity.VerifyFile(zipPath, digest, out string verifyError))
-            return $"更新包校验失败，已停止更新：{verifyError}";
+        {
+            // 校验失败说明这份缓存包已经坏了：必须删掉，否则下次还按「大小相同」复用同一份坏包
+            // （缓存复用只比大小），永远重试不成功。更新器里也有删坏缓存的逻辑，但 App 预校验失败时
+            // 根本不会启动更新器，所以这里必须自己删。
+            string? deleted = null;
+            try
+            {
+                if (File.Exists(zipPath)) { File.Delete(zipPath); deleted = "已删除这份坏缓存，下次会重新下载。"; }
+            }
+            catch (Exception ex)
+            {
+                deleted = $"（删除坏缓存失败：{ex.Message}）";
+            }
+            return $"更新包校验失败，已停止更新：{verifyError}{(deleted is null ? "" : "\n" + deleted)}";
+        }
 
         string appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
         if (appDir.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase) ||
