@@ -150,8 +150,8 @@ public class FiveAxisKnobTests
 
         var pitch = meshes.Single(m => m.Tag == mount.Id + "#pitch");
         var yaw = meshes.Single(m => m.Tag == mount.Id + "#yaw");
-        // 只有这两块带角色的黄铜网格（官方模型本体一条，pitch/yaw 各一条）
-        Assert.Equal(3, meshes.Count);
+        // 官方模型两条（固定镜架 + 可动座）+ 两块带角色的黄铜网格（pitch / yaw 各一条）
+        Assert.Equal(4, meshes.Count);
         Assert.Equal(MaterialKind.Brass, pitch.Material.Kind);
         Assert.Equal(MaterialKind.Brass, yaw.Material.Kind);
         Assert.True(pitch.IsPickable && yaw.IsPickable);

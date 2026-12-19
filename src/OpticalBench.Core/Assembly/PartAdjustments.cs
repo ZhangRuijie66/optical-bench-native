@@ -1,3 +1,4 @@
+using System.Numerics;
 using OpticalBench.Core.Catalog;
 using OpticalBench.Core.Model;
 
@@ -51,11 +52,20 @@ public static class PartAdjustments
     public const double FocusRangeMm = 8d;
     public const double FocusStepMm = 0.05d;
 
+    // 五轴调整架（K5X1 / KC5X1）的 X / Y 平移：Thorlabs 规格表 ±1.0 mm、步长 0.1 mm。
+    public const double FiveAxisXYRangeMm = 1.0d;
+    public const double FiveAxisXYStepMm = 0.1d;
+
     // 五轴调整架（K5X1 / KC5X1）的 Z 轴向平移：量程按 Thorlabs 规格表，步长取 0.1 mm。
     // KC5X1：Z Adjustment ±3.0 mm (318 µm/rev)；K5X1：Z Travel ±3.2 mm（±0.13"，318 µm/rev）。
     public const double KC5X1ZRangeMm = 3d;
     public const double K5X1ZRangeMm = 3.2d;
     public const double FiveAxisZStepMm = 0.1d;
+
+    // 五轴架 X / Y / Z 三个平移量的参数键（与位移台 DT12XY 的 X/Y 千分尺同名，但只出现在镜架上，不冲突）。
+    public const string FiveAxisXParamKey = "adjX";
+    public const string FiveAxisYParamKey = "adjY";
+    public const string FiveAxisZParamKey = "adjAxial";
 
     private static readonly AdjustmentDef[] None = [];
 
@@ -66,13 +76,16 @@ public static class PartAdjustments
     ];
 
     /// <summary>
-    /// 五轴调整架：在俯仰 / 偏摆之外再加一个 Z 轴向平移（角色 "z"）。
-    /// 参数名沿用现有的轴向参数 <c>adjAxial</c>（与套管的 <c>focus</c> 角色共用同一键名，但两个角色互不重叠）。
+    /// 五轴调整架：俯仰 / 偏摆 + X / Y 平移（角色 "x" / "y"，±1.0 mm、0.1 mm 一格）+ Z 轴向平移（角色 "z"）。
+    /// X / Y / Z 平移都作用在<strong>可动座（cell）</strong>上：可动座带着光学件走，固定镜架不动。
+    /// 三个参数键 <c>adjX</c> / <c>adjY</c> / <c>adjAxial</c> 与 <see cref="FiveAxisOffset"/> 一一对应。
     /// </summary>
     private static AdjustmentDef[] FiveAxis(double zRange) =>
     [
         .. Kinematic,
-        new("z", "Z 轴向平移", "adjAxial", -zRange, zRange, FiveAxisZStepMm, "mm"),
+        new("x", "X 平移", FiveAxisXParamKey, -FiveAxisXYRangeMm, FiveAxisXYRangeMm, FiveAxisXYStepMm, "mm"),
+        new("y", "Y 平移", FiveAxisYParamKey, -FiveAxisXYRangeMm, FiveAxisXYRangeMm, FiveAxisXYStepMm, "mm"),
+        new("z", "Z 轴向平移", FiveAxisZParamKey, -zRange, zRange, FiveAxisZStepMm, "mm"),
     ];
 
     private static readonly AdjustmentDef[] FiveAxisK5X1 = FiveAxis(K5X1ZRangeMm);
@@ -111,7 +124,7 @@ public static class PartAdjustments
         {
             case PartKind.Mount:
                 if (!MountSpecs.TryGet(modelKey, out var spec)) return None;
-                // 五轴调整架（K5X1 / KC5X1）：俯仰 / 偏摆 + Z 轴向平移（Style 仍是 "km"，要在 style 分派之前拦住）。
+                // 五轴调整架（K5X1 / KC5X1）：俯仰 / 偏摆 + X / Y 平移 + Z 轴向平移（Style 仍是 "km"，要在 style 分派之前拦住）。
                 if (MountSpecs.IsFiveAxis(spec))
                     return spec.Key == "K5X1" ? FiveAxisK5X1 : FiveAxisKC5X1;
                 return spec.Style switch
@@ -226,5 +239,25 @@ public static class PartAdjustments
         foreach (var def in For(part))
             if (Math.Abs(Value(part, def) - def.Default) > 1e-9) return true;
         return false;
+    }
+
+    /// <summary>
+    /// 五轴调整架（K5X1 / KC5X1）可动座的<strong>模型空间</strong>偏移（mm）：<c>(x, y, z)</c>，
+    /// x 沿模型 X、y 沿模型 Y（都垂直于光轴），z 沿模型 Z（光轴）。
+    /// 读三个角色的当前值：<c>"x"</c> / <c>"y"</c> / <c>"z"</c>（参数键 <see cref="FiveAxisXParamKey"/> /
+    /// <see cref="FiveAxisYParamKey"/> / <see cref="FiveAxisZParamKey"/>）。
+    /// <para>
+    /// 这是<strong>唯一</strong>的偏移口径：<see cref="AssemblyResolver"/> 用它算光学件的世界位置
+    /// （世界位移 = 该向量用镜架的 <see cref="ElementBasis"/> 变换：<c>U·x + V·y + W·z</c>），
+    /// 几何层用它把可动座网格先在模型空间平移再烘焙。不是五轴架（没有 x/y/z 角色）时返回 <see cref="Vector3.Zero"/>。
+    /// </para>
+    /// </summary>
+    public static Vector3 FiveAxisOffset(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        double x = TryGet(part, "x", out var dx) ? Value(part, dx) : 0d;
+        double y = TryGet(part, "y", out var dy) ? Value(part, dy) : 0d;
+        double z = TryGet(part, "z", out var dz) ? Value(part, dz) : 0d;
+        return new Vector3((float)x, (float)y, (float)z);
     }
 }

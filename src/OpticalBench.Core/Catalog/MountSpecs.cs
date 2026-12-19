@@ -23,6 +23,12 @@ namespace OpticalBench.Core.Catalog;
 /// 竖直轴线（接杆）相对光学中心沿光轴方向的偏移（mm）；null = 按 <see cref="MountSpecs.LugOffset"/> 的 style 分派。
 /// 只给「光学中心不在接杆孔正上方」的官方模型用（如 K5X1 的接杆孔在 −Y 面、偏离光学中心 +3.398 mm）。
 /// </param>
+/// <param name="CellModelKey">
+/// 可动座（cell）的官方模型 key；null = 没有可动座（整个零件就是 <paramref name="ModelKey"/> 那一份网格）。
+/// 只有五轴调整架（K5X1 → <c>K5X1-CELL</c>、KC5X1 → <c>KC5X1-CELL</c>）会把 <paramref name="ModelKey"/> 拆成
+/// 「固定镜架 frame + 可动座 cell」两份网格：可动座随 X/Y/Z 平移（模型空间平移后烘焙），固定镜架不动。
+/// 两份在同一归一化坐标系里（Z = 光轴、Y = 高度、原点 = 光学中心）。
+/// </param>
 public sealed record MountSpec(
     string Key,
     string Label,
@@ -31,7 +37,8 @@ public sealed record MountSpec(
     double MaxOpticDiameter,
     ElementType[] AllowedTypes,
     bool RequiresCube = false,
-    double? LugOffsetMm = null);
+    double? LugOffsetMm = null,
+    string? CellModelKey = null);
 
 /// <summary>全部镜架规格与装夹判定。</summary>
 public static class MountSpecs
@@ -69,8 +76,11 @@ public static class MountSpecs
             ["PLATE"] = new("PLATE", "屏幕 / 样品夹持座", "plate", null, 0, PlateLike),
             ["HOUSING"] = new("HOUSING", "光源壳体托架", "housing", null, 0, Sources),
             // 五轴调整架（Ø1″，俯仰/偏摆/X/Y/Z）：机身朝 +Z；接杆孔在 −Y 面、沿光轴偏离光学中心（LugOffsetMm）。
-            ["K5X1"] = new("K5X1", "K5X1 五轴调整架 (Ø1″，俯仰/偏摆/X/Y/Z)", "km", "K5X1", 27, Generic, LugOffsetMm: 3.398),
-            ["KC5X1"] = new("KC5X1", "KC5X1 五轴调整架 (Ø1″，兼容 30 mm 笼式)", "km", "KC5X1", 27, Generic, LugOffsetMm: 7.62),
+            // 模型拆成两份网格：ModelKey = 固定镜架（frame），CellModelKey = 可动座（cell，随 X/Y/Z 平移）。
+            ["K5X1"] = new("K5X1", "K5X1 五轴调整架 (Ø1″，俯仰/偏摆/X/Y/Z)", "km", "K5X1", 27, Generic,
+                LugOffsetMm: 3.398, CellModelKey: "K5X1-CELL"),
+            ["KC5X1"] = new("KC5X1", "KC5X1 五轴调整架 (Ø1″，兼容 30 mm 笼式)", "km", "KC5X1", 27, Generic,
+                LugOffsetMm: 7.62, CellModelKey: "KC5X1-CELL"),
             // 滤光片立方体插片（Thorlabs DFM1T3：for Ø25 mm Fluorescence Filters）：无接杆孔；只画官方模型。
             // 座孔半径 12.80（Ø25.6），所以默认的 Ø25.4 滤光片装得下。
             // 不列 Dichroic：PartCatalog.OpticDiameter 没有 Dichroic 分支（落到默认 36），列了也永远装不进。
@@ -122,8 +132,9 @@ public static class MountSpecs
 
     /// <summary>
     /// 五轴调整架（K5X1 / KC5X1）：除俯仰 / 偏摆外还有 X/Y 平移和 Z 轴向平移。
-    /// Z 平移是「光学件沿光轴走、镜架不动」——与套管滑环（Style = "tube"）的调焦不是同一个自由度，
-    /// 由 <c>PartAdjustments</c> 的角色 <c>"z"</c> 驱动，只有这两个型号有。
+    /// X/Y/Z 平移是「可动座（cell）带着光学件走、固定镜架不动」——由 <c>PartAdjustments</c> 的角色
+    /// <c>"x"</c> / <c>"y"</c> / <c>"z"</c> 驱动（<c>PartAdjustments.FiveAxisOffset</c> 给出模型空间偏移），只有这两个型号有；
+    /// 与套管滑环（Style = "tube"）的调焦不是同一个自由度。
     /// </summary>
     public static bool IsFiveAxis(MountSpec spec)
     {
