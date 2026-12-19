@@ -49,6 +49,7 @@ public sealed partial class MainPage
         {
             App.CrashLog("HistoryBaselineFailed", ex);
         }
+        UpdateHistoryButtons();
     }
 
     /// <summary>
@@ -70,6 +71,7 @@ public sealed partial class MainPage
             _statusExtra = $"操作已生效，但撤销记录失败：{ex.Message}";
             UpdateStatus();
         }
+        UpdateHistoryButtons();
     }
 
     /// <summary>
@@ -107,66 +109,98 @@ public sealed partial class MainPage
     /// <summary>Ctrl+Z：撤销一步。历史为空时在状态栏给出提示而不是静默。</summary>
     private void Undo()
     {
-        if (!_history.CanUndo)
-        {
-            _statusExtra = "没有可撤销的操作";
-            UpdateStatus();
-            return;
-        }
-
-        AbortTransientInteractions();
-        bool ok;
         try
         {
-            ok = _history.Undo(_scene);   // 就地替换场景内容；还原出来的元素 / 零件是全新对象实例
+            if (!_history.CanUndo)
+            {
+                _statusExtra = "没有可撤销的操作";
+                UpdateStatus();
+                return;
+            }
+
+            AbortTransientInteractions();
+            bool ok;
+            try
+            {
+                ok = _history.Undo(_scene);   // 就地替换场景内容；还原出来的元素 / 零件是全新对象实例
+            }
+            catch (Exception ex)
+            {
+                App.CrashLog("UndoFailed", ex);
+                _statusExtra = $"撤销失败：{ex.Message}";
+                UpdateStatus();
+                return;
+            }
+            if (!ok)
+            {
+                _statusExtra = "没有可撤销的操作";
+                UpdateStatus();
+                return;
+            }
+            AfterHistoryRestore("已撤销");
         }
-        catch (Exception ex)
+        finally
         {
-            App.CrashLog("UndoFailed", ex);
-            _statusExtra = $"撤销失败：{ex.Message}";
-            UpdateStatus();
-            return;
+            // 无论成功、失败还是空历史提前返回，都按历史栈的真实状态刷新顶栏按钮可用性。
+            UpdateHistoryButtons();
         }
-        if (!ok)
-        {
-            _statusExtra = "没有可撤销的操作";
-            UpdateStatus();
-            return;
-        }
-        AfterHistoryRestore("已撤销");
     }
 
     /// <summary>Ctrl+Y / Ctrl+Shift+Z：重做一步。没有可重做的状态时在状态栏给出提示。</summary>
     private void Redo()
     {
-        if (!_history.CanRedo)
-        {
-            _statusExtra = "没有可重做的操作";
-            UpdateStatus();
-            return;
-        }
-
-        AbortTransientInteractions();
-        bool ok;
         try
         {
-            ok = _history.Redo(_scene);
+            if (!_history.CanRedo)
+            {
+                _statusExtra = "没有可重做的操作";
+                UpdateStatus();
+                return;
+            }
+
+            AbortTransientInteractions();
+            bool ok;
+            try
+            {
+                ok = _history.Redo(_scene);
+            }
+            catch (Exception ex)
+            {
+                App.CrashLog("RedoFailed", ex);
+                _statusExtra = $"重做失败：{ex.Message}";
+                UpdateStatus();
+                return;
+            }
+            if (!ok)
+            {
+                _statusExtra = "没有可重做的操作";
+                UpdateStatus();
+                return;
+            }
+            AfterHistoryRestore("已重做");
         }
-        catch (Exception ex)
+        finally
         {
-            App.CrashLog("RedoFailed", ex);
-            _statusExtra = $"重做失败：{ex.Message}";
-            UpdateStatus();
-            return;
+            UpdateHistoryButtons();
         }
-        if (!ok)
-        {
-            _statusExtra = "没有可重做的操作";
-            UpdateStatus();
-            return;
-        }
-        AfterHistoryRestore("已重做");
     }
+
+    /// <summary>
+    /// 顶栏「撤销 / 重做」按钮的可用状态跟随历史栈：没有可撤销 / 可重做的状态时置灰。
+    /// 所有会改变 CanUndo / CanRedo 的入口都调用它：重置基线（新建 / 打开 / 导入 / 显式保存）、
+    /// 记一步（含载入预设、清空）、撤销、重做（后两者在 finally 里兜底所有返回路径）。
+    /// </summary>
+    private void UpdateHistoryButtons()
+    {
+        UndoButton.IsEnabled = _history.CanUndo;
+        RedoButton.IsEnabled = _history.CanRedo;
+    }
+
+    /// <summary>顶栏「撤销」：与 Ctrl+Z 走同一条 Undo 路径（空历史状态栏提示、成功后刷新界面都不变）。</summary>
+    private void UndoButton_Click(object sender, RoutedEventArgs e) => Undo();
+
+    /// <summary>顶栏「重做」：与 Ctrl+Y / Ctrl+Shift+Z 走同一条 Redo 路径。</summary>
+    private void RedoButton_Click(object sender, RoutedEventArgs e) => Redo();
 
     /// <summary>
     /// 撤销 / 重做成功后的统一刷新链路：
