@@ -9,7 +9,8 @@ namespace OpticalBench.App;
 /// <para>
 /// 约定：会改场景的操作完成并刷新 / 解析后调用 <see cref="CommitChange"/> 记一步；
 /// 连续拖动 / 长按用同一个非空 coalesceKey 合并为一步（key 带手势序号，两次独立手势不会被合并）。
-/// 新建 / 打开 / 保存后调用 <see cref="ResetHistoryBaseline"/> 建立新基线；载入预设只追加一步、不重置基线。
+/// 新建 / 打开 / 导入与显式保存（保存当前项目 / 保存为新项目）后调用 <see cref="ResetHistoryBaseline"/> 建立新基线；
+/// 失焦自动保存 / 门户前自动保存只更新已保存签名、标干净，<b>保留</b>撤销历史；载入预设只追加一步、不重置基线。
 /// </para>
 /// </summary>
 public sealed partial class MainPage
@@ -34,7 +35,8 @@ public sealed partial class MainPage
     private string NewGestureKey(string prefix) => $"{prefix}:{++_gestureSeq}";
 
     /// <summary>
-    /// 建立新基线（新建 / 打开 / 保存后）：清空历史，把当前（已解析的）场景记为第 0 个状态，不带 coalesceKey。
+    /// 建立新基线（新建 / 打开 / 导入 / 显式保存后）：清空历史，把当前（已解析的）场景记为第 0 个状态，不带 coalesceKey。
+    /// 失焦自动保存 / 门户前自动保存<b>不</b>调用它：自动保存后历史仍可撤销，脏判定改由存档签名比对给出。
     /// </summary>
     private void ResetHistoryBaseline()
     {
@@ -194,9 +196,14 @@ public sealed partial class MainPage
     }
 
     /// <summary>
-    /// 撤销 / 重做后重新判定脏标记：历史里 Count == 0 表示正停在基线上
-    /// （新建 / 打开 / 保存后的已保存状态，或启动时的初始空场景）——此时不算未保存修改；
-    /// 其余位置都说明已离开保存点。打开项目时 IsDirty 还有存档签名兜底。
+    /// 撤销 / 重做后重新判定脏标记：拿「当前场景的存档签名」与「上次保存时的已保存签名」比较，
+    /// 不再用 <c>_history.Count &gt; 0</c>（那只是「还能撤销几步」：自动保存后历史保留，Count 仍大于 0，却已与磁盘一致）。
+    /// 撤销 / 重做回到上次保存的那个状态就不脏，回到更早的状态或重做越过保存点就重新变脏。
+    /// 签名算不出来时保守标脏（与 <see cref="IsDirty"/> 同一口径）。
     /// </summary>
-    private void UpdateDirtyAfterHistory() => _dirty = _history.Count > 0;
+    private void UpdateDirtyAfterHistory()
+    {
+        string? current = TrySaveSignature();
+        _dirty = current is null || !string.Equals(_cleanSignature, current, StringComparison.Ordinal);
+    }
 }

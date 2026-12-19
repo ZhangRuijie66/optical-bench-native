@@ -52,7 +52,9 @@ public sealed partial class MainPage : Page
     private string _statusExtra = "";
     private bool _ready;
 
-    // 存档脏标记。签名是兜底：任何改场景的操作（含漏标的入口）在关窗 / 失焦时都会被发现。
+    // 存档脏判定。_cleanSignature = 上次保存（显式 / 自动）或新建 / 打开 / 导入时的「存档签名」（SceneJson.Save 正文）。
+    // IsDirty 用当前场景的存档签名与它比较：撤销回上次保存的状态会重新变干净，改到别的状态就变脏。
+    // _dirty 只是改动入口的廉价提示（拖动途中置位，避免每次改动都序列化整个场景），不再单独代表脏。
     private bool _dirty;
     private string _cleanSignature = "";
 
@@ -103,8 +105,9 @@ public sealed partial class MainPage : Page
     {
         InitializeComponent();
 
-        // 启动时的空场景就是第 0 个状态；打开 / 新建项目时 ApplyOpenedProject 会再清空并重建基线。
+        // 启动时的空场景就是第 0 个状态，也是初始的「已保存」基线；打开 / 新建项目时 ApplyOpenedProject 会再清空并重建基线。
         ResetHistoryBaseline();
+        MarkClean();   // 记下初始空场景的存档签名：从未改动过就不算脏
 
         _renderer = new Renderer();
         _host = new RendererHost(_renderer, Viewport);
@@ -739,27 +742,59 @@ public sealed partial class MainPage : Page
     // ── 存档脏标记 / 保存 ────────────────────────────────────────────────────
 
     /// <summary>
-    /// 是否有未保存的修改：显式的 <see cref="MarkDirty"/> 优先；已经打开项目时再用「上次保存时的存档快照」
-    /// 兜底（防止有改动没走到 MarkDirty）。<para>
-    /// 没有当前项目时<strong>不做</strong>快照比对——否则门户页（空场景、从未保存过）会恒为「脏」，
-    /// 一关窗就误报「未保存的修改」。没有项目时只有载入预设之类的显式改动才算脏。
+    /// 是否有未保存的修改：<b>当前场景的存档签名</b>是否偏离<b>上次保存（显式 / 自动）或新建 / 打开 / 导入时的存档签名</b>。
+    /// 不再看「历史里还有没有可撤销的步数」——失焦 / 门户前自动保存不清空历史，但保存后场景与磁盘一致，应当算干净。
+    /// <para>
+    /// 签名就是 <see cref="SceneJson.Save"/> 写出的正文（与落盘内容同一口径；该调用会先把零件装配体回写成旧元件参数，
+    /// 这是既有行为）。所以撤销 / 重做还原出来的新对象、自动保存回写派生参数前后，只要「现在存下去」的内容不变，
+    /// 签名就相同：回到上次保存的那个状态不脏，撤到更早的状态或重做越过保存点重新变脏。
+    /// </para>
+    /// <para>
+    /// <see cref="_dirty"/> 只是改动入口留下的廉价提示：置过位、或已经打开项目（兜底漏标入口）时才去比对签名；
+    /// 无项目又没报过改动的门户初始空场景直接算干净（否则空场景与空的初始签名永不相等，一关窗就误报）。
+    /// 签名算不出来时保守按脏处理，绝不因为判定失败而放走未保存的修改。
     /// </para>
     /// </summary>
-    internal bool IsDirty => _dirty ||
-        (_currentProjectId is not null &&
-         !string.Equals(_cleanSignature, SceneJson.Save(_scene), StringComparison.Ordinal));
+    internal bool IsDirty
+    {
+        get
+        {
+            if (!_dirty && _currentProjectId is null) return false;
+            string? current = TrySaveSignature();
+            return current is null || !string.Equals(_cleanSignature, current, StringComparison.Ordinal);
+        }
+    }
     internal bool HasCurrentProject => _currentProjectId is not null;
     internal Microsoft.UI.Xaml.XamlRoot DialogXamlRoot => RootGrid.XamlRoot;
 
+    /// <summary>改动入口的廉价提示：只置位、不做序列化；真正的脏判定在 <see cref="IsDirty"/> 里按存档签名比对。</summary>
     private void MarkDirty() => _dirty = true;
 
+    /// <summary>当前场景的存档签名（<see cref="SceneJson.Save"/> 正文）；序列化失败时记日志并返回 null，调用方按「脏」处理。</summary>
+    private string? TrySaveSignature()
+    {
+        try
+        {
+            return SceneJson.Save(_scene);
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("SaveSignatureFailed", ex);
+            return null;
+        }
+    }
+
+    /// <summary>保存成功（显式 / 自动）或新建 / 打开 / 导入后：把当前场景的存档签名记为新的已保存签名，并清掉脏提示。</summary>
     private void MarkClean()
     {
         _dirty = false;
         _cleanSignature = SceneJson.Save(_scene);
     }
 
-    /// <summary>窗口失焦时自动保存：失败只在状态栏提示，不弹窗、不阻塞。</summary>
+    /// <summary>
+    /// 窗口失焦时自动保存：失败只在状态栏提示，不弹窗、不阻塞。
+    /// 自动保存只更新已保存签名、标干净，<b>不重置撤销历史</b>（只有显式保存与新建 / 打开 / 导入才重置基线）。
+    /// </summary>
     internal void AutoSaveOnLostFocus()
     {
         if (!IsDirty || _currentProjectId is null) return;
@@ -768,8 +803,7 @@ public sealed partial class MainPage : Page
             var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
             _currentProjectName = info.Name;
             UpdateProjectTitle();
-            MarkClean();
-            ResetHistoryBaseline();   // 失焦自动保存成功 = 已保存：新基线，清空历史
+            MarkClean();   // 失焦自动保存成功：只更新已保存签名、标干净；撤销历史保留（不调用 ResetHistoryBaseline）
             _statusExtra = $"已自动保存（{info.ModifiedText}）";
         }
         catch (Exception ex)
@@ -779,7 +813,10 @@ public sealed partial class MainPage : Page
         UpdateStatus();
     }
 
-    /// <summary>顶栏保存 / 关窗确认里的「保存」：成功返回 true。</summary>
+    /// <summary>
+    /// 顶栏保存 / 关窗确认里的「保存」（显式保存）：成功返回 true。
+    /// 显式保存（保存当前项目 / 保存为新项目）建立新基线并清空撤销历史；新建 / 打开 / 导入同样重置基线。
+    /// </summary>
     internal async Task<bool> TrySaveAsync()
     {
         if (_currentProjectId is null)
@@ -793,7 +830,7 @@ public sealed partial class MainPage : Page
                 _currentProjectName = created.Name;
                 UpdateProjectTitle();
                 MarkClean();
-                ResetHistoryBaseline();   // 保存成功（保存为新项目）：新基线，清空历史
+                ResetHistoryBaseline();   // 显式保存（保存为新项目）：建立新基线，清空历史
                 _statusExtra = $"已保存为新项目「{name}」";
             }
             catch (Exception ex)
@@ -812,7 +849,7 @@ public sealed partial class MainPage : Page
             _currentProjectName = info.Name;
             UpdateProjectTitle();
             MarkClean();
-            ResetHistoryBaseline();   // 保存成功：新基线，清空历史
+            ResetHistoryBaseline();   // 显式保存成功：建立新基线，清空历史（保存后 Ctrl+Z 提示没有可撤销的操作）
             _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
         }
         catch (Exception ex)

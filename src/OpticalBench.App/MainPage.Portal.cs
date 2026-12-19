@@ -337,8 +337,7 @@ public sealed partial class MainPage
             {
                 var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
                 _currentProjectName = info.Name;
-                MarkClean();
-                ResetHistoryBaseline();   // 回到门户前已自动保存：已保存状态成为新基线，清空历史
+                MarkClean();   // 回到门户前自动保存：只更新已保存签名、标干净，保留撤销历史（只有显式保存才重置基线）
             }
             catch (Exception ex)
             {
