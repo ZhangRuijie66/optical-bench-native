@@ -9,6 +9,12 @@ namespace OpticalBench.Core.Assembly;
 /// 装配链：底座 → 接杆支架（套筒）→ 接杆 → 镜架 → 光学件；压块挂在套筒或底座上，螺丝挂在压块上。
 /// 装配不要求顺序——先摆什么都可以，拖到兼容的零件上就装上去。
 /// </para>
+/// <para>
+/// 型号层面的例外：<strong>插片</strong>（Style = "insert"，如 DFM1T3 滤光片插片）不按「镜架 → 接杆」走，
+/// 而是 mount → mount：只能插进 30 mm 笼式立方体 C4W（<see cref="MountSpecs.InsertHostKey"/>）里，
+/// 不能单独摆在桌面上，也不能装到接杆 / 其它镜架上（<see cref="AllowedParentsFor"/>、<see cref="CanAttach"/>）。
+/// 一只立方体最多装一片插片（<see cref="SlotFree"/>，与「一个套筒只能插一根接杆」同一条「同类只一个」规则）。
+/// </para>
 /// </summary>
 public static class AssemblyRules
 {
@@ -23,6 +29,43 @@ public static class AssemblyRules
         _ => [],
     };
 
+    /// <summary>这个零件是不是「插片」（镜架里 Style = "insert" 的型号，如 DFM1T3）。</summary>
+    public static bool IsInsertPart(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        return part.Kind == PartKind.Mount && MountSpecs.IsInsertKey(part.ModelKey);
+    }
+
+    /// <summary>这个零件是不是插片的宿主（30 mm 笼式立方体 C4W，Style = "cube"）。</summary>
+    public static bool IsInsertHost(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        return part.Kind == PartKind.Mount &&
+               string.Equals(part.ModelKey, MountSpecs.InsertHostKey, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 按型号的允许父零件种类（<see cref="AllowedParents"/> 的型号级例外）：
+    /// 普通零件照 <see cref="AllowedParents(PartKind)"/> 走；插片除外——它只能挂到「镜架」种类上，
+    /// 具体是不是 C4W 立方体还要看 <see cref="CanAttach"/> 的型号判定。
+    /// </summary>
+    public static IReadOnlyList<PartKind> AllowedParentsFor(Part child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return IsInsertPart(child) ? [PartKind.Mount] : AllowedParents(child.Kind);
+    }
+
+    /// <summary>插片不能单独摆在桌面上（它不是普通镜架，离开立方体就无处可插）。</summary>
+    public static bool CanStandAlone(Part part)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        return !IsInsertPart(part);
+    }
+
+    /// <summary>插片（只能插 C4W 立方体）被拒时的中文原因。</summary>
+    public static string InsertHostReason(Part insert) =>
+        $"{insert.ModelKey} 是滤光片插片，需要装到 {MountSpecs.InsertHostKey} 立方体里";
+
     /// <summary>父零件的这个位置是否还空着（每种父子关系只允许装一个）。</summary>
     public static bool SlotFree(Scene scene, Part parent, Part child)
     {
@@ -30,14 +73,16 @@ public static class AssemblyRules
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(child);
 
-        // 同类子零件只能有一个（例如一个套筒里只能插一根接杆）。
+        // 同类子零件只能有一个（例如一个套筒里只能插一根接杆 / 一只立方体最多插一片插片）。
         foreach (var other in scene.ChildrenOf(parent.Id))
         {
             if (ReferenceEquals(other, child)) continue;
             if (other.Kind == child.Kind) return false;
         }
-        // 光学件：一个镜架只能装一件。
-        if (child.Kind == PartKind.Mount && scene.OpticIn(parent.Id) is not null) return false;
+        // 光学件：一个镜架只能装一件。插片不算光学件（它本身就是一块插在立方体里的镜架），
+        // 立方体里已有光学件（立方形态的分束镜 / 二向色镜 / 棱镜）时依然可以再插一片滤光片插片。
+        if (child.Kind == PartKind.Mount && !IsInsertPart(child) && scene.OpticIn(parent.Id) is not null)
+            return false;
         return true;
     }
 
@@ -72,7 +117,17 @@ public static class AssemblyRules
             reason = "零件不能装到自己身上";
             return false;
         }
-        if (Array.IndexOf(AllowedParents(child.Kind).ToArray(), parent.Kind) < 0)
+        if (IsInsertPart(child))
+        {
+            // 插片（DFM1T3）只能插 C4W 立方体：不是立方体（接杆 / 底座 / 其它镜架……）一律拒绝，
+            // 也不再走 AllowedParents(Mount) = [Post] 那条「镜架 → 接杆」的老路。
+            if (!IsInsertHost(parent))
+            {
+                reason = InsertHostReason(child);
+                return false;
+            }
+        }
+        else if (Array.IndexOf(AllowedParents(child.Kind).ToArray(), parent.Kind) < 0)
         {
             reason = $"{KindLabel(child.Kind)}不能装到{KindLabel(parent.Kind)}上";
             return false;
@@ -84,7 +139,9 @@ public static class AssemblyRules
         }
         if (!SlotFree(scene, parent, child))
         {
-            reason = $"{KindLabel(parent.Kind)}上已经装了一个{KindLabel(child.Kind)}";
+            reason = IsInsertPart(child)
+                ? $"{parent.Name} 里已经插了一片滤光片插片"
+                : $"{KindLabel(parent.Kind)}上已经装了一个{KindLabel(child.Kind)}";
             return false;
         }
         reason = null;

@@ -103,6 +103,23 @@ public static class MountSpecs
 
     public static bool IsMountKey(string key) => Map.ContainsKey(key);
 
+    /// <summary>插片（Style = "insert"，如 DFM1T3）只能插进的宿主镜架型号键：30 mm 笼式立方体 C4W。</summary>
+    public const string InsertHostKey = "C4W";
+
+    /// <summary>
+    /// 这个镜架是不是「插片」（<see cref="MountSpec.Style"/> = "insert"，如 DFM1T3 滤光片插片）。
+    /// 插片没有接杆孔：不能单独摆在桌面上、不能装到接杆上，只能插进 <see cref="InsertHostKey"/> 的立方体里。
+    /// </summary>
+    public static bool IsInsert(MountSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        return spec.Style == "insert";
+    }
+
+    /// <summary>这个镜架是不是插片（按型号键；未登记的型号不算）。</summary>
+    public static bool IsInsertKey(string? key) =>
+        key is not null && Map.TryGetValue(key, out var spec) && IsInsert(spec);
+
     /// <summary>这个镜架能不能装下这个光学件（类型 + 口径 + 形态）。</summary>
     public static bool Accepts(MountSpec spec, OpticalElement element)
     {

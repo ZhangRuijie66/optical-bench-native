@@ -718,7 +718,7 @@ public sealed partial class MainPage
         Refresh(true);
     }
 
-    /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗。</summary>
+    /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗；还要重新过一遍装配规则（插片 DFM1T3 只能插在 C4W 里）。</summary>
     private bool TryChangePartModel(Part part, string nextKey)
     {
         string before = part.ModelKey;
@@ -729,6 +729,24 @@ public sealed partial class MainPage
         {
             part.ModelKey = before;
             _statusExtra = MountSpecs.RejectReason(spec, optic) ?? "这个镜架装不下当前光学件";
+            UpdateStatus();
+            return false;
+        }
+
+        // 装配规则守卫：换成插片（或从插片换成别的镜架）后，它和父零件 / 子零件的关系还合不合法。
+        if (part.ParentId is not null && _scene.FindPart(part.ParentId) is { } parent &&
+            !AssemblyRules.CanAttach(_scene, part, parent, out var whyParent))
+        {
+            part.ModelKey = before;
+            _statusExtra = whyParent ?? "这个型号装不到当前的父零件上";
+            UpdateStatus();
+            return false;
+        }
+        foreach (var child in _scene.ChildrenOf(part.Id))
+        {
+            if (AssemblyRules.CanAttach(_scene, child, part, out var whyChild)) continue;
+            part.ModelKey = before;
+            _statusExtra = whyChild ?? "这个型号装不下当前的子零件";
             UpdateStatus();
             return false;
         }

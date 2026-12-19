@@ -285,6 +285,11 @@ public static class AssemblyResolver
                     ? s
                     : new MountSpec(part.ModelKey, part.ModelKey, "lmr", null, 0, [], false);
 
+                // 插片（DFM1T3）插在 30 mm 笼式立方体（C4W）里：不是坐在接杆顶端，
+                // 位姿直接取宿主立方体的光学中心与朝向（见 InsertInHost）。
+                if (IsInsertInHost(part, parent))
+                    return InsertInHost(part, parentState, spec, optic);
+
                 double yaw = optic is null ? part.GetDouble("yaw", 0d) : optic.Yaw;
                 double pitch = optic?.Pitch ?? 0d;
                 double roll = optic?.Roll ?? 0d;
@@ -317,6 +322,43 @@ public static class AssemblyResolver
                 return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
                     axis, 0d, 12d, axis, 0, 0, 0, true, 0, 0, 0, null, false);
         }
+    }
+
+    // ── 插片（DFM1T3）插在 30 mm 笼式立方体（C4W）里 ──────────────────────────
+
+    /// <summary>这个镜架是不是「插在立方体里的插片」：DFM1T3 这一类的插片，父零件是立方体宿主（C4W）。</summary>
+    private static bool IsInsertInHost(Part part, Part parent) =>
+        parent.Kind == PartKind.Mount && AssemblyRules.IsInsertPart(part) && AssemblyRules.IsInsertHost(parent);
+
+    /// <summary>
+    /// 插片在宿主立方体里的位姿口径（装配树里形成「立方体 → 插片」的 mount → mount 关系）；
+    /// 立方体自己的位姿照常按「接杆 → 镜架」的挂法算（可能是立在接杆上，也可能单独摆在桌面上），
+    /// 下面的一切都直接沿用它的解析结果：
+    /// <list type="bullet">
+    /// <item><c>Axis</c> / <c>Center</c> = 立方体的 Axis / Center（同轴：同一条竖直轴线；同中心：都在立方体的光学中心）。</item>
+    /// <item><c>Yaw</c>/<c>Pitch</c>/<c>Roll</c>/<c>FaceBase</c> = 立方体的同名字段（同朝向，包括立方体自己装的光学件 / 螺丝给的偏摆俯仰）。</item>
+    /// <item><c>BottomZ</c> / <c>TopZ</c> = 插片官方模型在竖直方向的底 / 顶：<c>Center.Z + MinY</c> / <c>Center.Z + MaxY</c>
+    ///   （minY 同 <see cref="MountSpecs.BottomOffset"/>：「insert」分支按官方模型 MinY）。</item>
+    /// <item><c>Slide</c> / <c>SlideMin</c> / <c>SlideMax</c> = 0（插片不套在接杆上，没有插入深度）。</item>
+    /// <item><c>OpticId</c> = 装在插片里的滤光片（<see cref="Scene.OpticIn"/>，可为 null）。</item>
+    /// <item><c>OnPost</c> = false：插片不在接杆上。追迹口径按 <see cref="ResolvedScene.TraceScene"/> 的规则
+    ///   （<c>traced = mounted &amp;&amp; mountState.OnPost</c>）——插片（及装在它里面的滤光片）<strong>不进入</strong> TraceScene，
+    ///   <strong>追迹仍由立方体里的光学件决定</strong>（立方体是镜架→接杆，立方体自己的光学件照常 Traced）。</item>
+    /// </list>
+    /// </summary>
+    private static ResolvedPart InsertInHost(Part part, ResolvedPart parentState,
+        MountSpec spec, OpticalElement? optic)
+    {
+        double minY = MountSpecs.BottomOffset(spec, optic);           // 插片模型最低点（局部 −Y）的偏移，负值
+        double maxY = OfficialModels.Has(spec.ModelKey ?? string.Empty)
+            ? OfficialModels.Get(spec.ModelKey!)!.Bbox[4]             // 官方模型最高点（局部 +Y）
+            : -minY;
+        double centerZ = parentState.Center.Z;
+
+        return new ResolvedPart(part.Id, part.Kind, part.ModelKey, part.ParentId,
+            parentState.Axis, centerZ + minY, centerZ + maxY, parentState.Center,
+            parentState.Yaw, parentState.Pitch, parentState.Roll, parentState.FaceBase,
+            0, 0, 0, optic?.Id, false);
     }
 
     // ── 可调螺丝对位姿的作用（每颗螺丝只管自己的那个自由度） ─────────────────
@@ -387,7 +429,9 @@ public static class AssemblyResolver
         ArgumentNullException.ThrowIfNull(resolved);
         ArgumentNullException.ThrowIfNull(child);
 
-        var allowed = AssemblyRules.AllowedParents(child.Kind);
+        // 按型号的例外也在这里生效：插片（DFM1T3）的允许父类是「镜架」（具体只认 C4W 立方体，
+        // 由下面的 CanAttach 按型号判定），不是 AllowedParents(Mount) 的 [Post]。
+        var allowed = AssemblyRules.AllowedParentsFor(child);
         if (allowed.Count == 0) return null;
 
         string? best = null;
@@ -493,6 +537,9 @@ public static class AssemblyResolver
 
     /// <summary>
     /// 把零件从装配体上拆下来并留在原地：脱离父零件，桌面坐标回填为它当前的轴线位置。
+    /// <para>
+    /// 插片（DFM1T3）除外：它只能插在 C4W 立方体里，拆下来就变成「单独摆在桌面上」的非法状态，这里不拆（直接返回）。
+    /// </para>
     /// </summary>
     public static void DetachPart(Scene scene, ResolvedScene resolved, string partId)
     {
@@ -501,6 +548,7 @@ public static class AssemblyResolver
 
         var part = scene.FindPart(partId);
         if (part is null || part.ParentId is null) return;
+        if (AssemblyRules.IsInsertPart(part)) return;   // 插片不能单独摆在桌面上：不能拆
         var state = resolved.Part(partId);
         if (state is not null) part.Pos = new Vector3(state.Axis.X, state.Axis.Y, 0f);
         AssemblyRules.Detach(part);

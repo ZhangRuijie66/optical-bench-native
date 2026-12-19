@@ -208,6 +208,13 @@ public sealed partial class MainPage
                 UpdateStatus();
                 return;
             }
+            if (AssemblyRules.IsInsertPart(part))
+            {
+                // 插片不能单独摆到桌面上：它没有接杆孔，离开立方体就无处可插。
+                _statusExtra = AssemblyRules.InsertHostReason(part) + "（不能单独拆下来摆在桌面）";
+                UpdateStatus();
+                return;
+            }
             AssemblyResolver.DetachPart(_scene, _resolved, part.Id);
             _statusExtra = $"已拆下 {part.Name}";
         }
