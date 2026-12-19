@@ -1,18 +1,25 @@
 using System.Diagnostics;
-using System.IO.Compression;
+using System.Globalization;
+using System.Text;
 using OpticalBench.Core.Updates;
 
 namespace OpticalBench.Updater;
 
 /// <summary>
 /// 光学平台自动更新器（控制台，不引用 WinUI）。
-/// 由 App 在退出前以子进程方式启动：等主进程退出 → 校验更新包 SHA-256 → 安全解压到临时目录 →
-/// 备份目标目录中将被覆盖/新增的文件 → 覆盖 → 失败回滚 → 成功重启 App。
+/// 由 App 在退出前以子进程方式启动：等主进程退出 → 校验更新包 SHA-256 → 磁盘空间预检 →
+/// 安全解压到临时目录 → 预检目标可写 → 备份旧文件 → 原子替换（失败回滚）→ 成功重启 App。
 /// 必须支持从任意路径运行（App 会先把它复制到临时目录再执行，因为它自己所在的安装目录会被覆盖）。
+///
+/// 失败处理：App 已经退出，所以**任何**失败分支都必须让用户看见并保留可用应用：
+///   1) 尽力重新拉起 --restart 指定的旧版应用（若主进程仍在运行则跳过，避免重复启动）；
+///   2) 用系统 MessageBox（user32!MessageBoxW，不引入任何 UI 框架）弹出独立提示，说明原因与现状；
+///   3) 只有校验失败才删除坏缓存（--zip 指向的坏包），其余失败保留原安装目录不动或回滚。
 ///
 /// 命令行契约：
 ///   OpticalBench.Updater.exe --zip &lt;包&gt; --target &lt;安装目录&gt; --digest sha256:&lt;hex&gt;
 ///                           --restart &lt;App exe&gt; --wait-pid &lt;pid&gt; --log &lt;日志&gt;
+///                           [--wait-seconds &lt;秒，默认 60&gt;] [--min-free-bytes &lt;安全余量字节，默认 0&gt;]
 /// 退出码：成功 0；校验失败 2；其它失败 1。
 /// </summary>
 public static class Program
@@ -21,21 +28,27 @@ public static class Program
     public const int ExitFailure = 1;
     public const int ExitVerifyFailed = 2;
 
-    /// <summary>等主进程退出的最长秒数（超时继续并记日志）。</summary>
+    /// <summary>等主进程退出的最长秒数。超时即中止更新并保留原状（不再继续）。</summary>
     public const int DefaultWaitSeconds = 60;
 
     /// <summary>备份目录相对目标目录的名字。</summary>
     public const string BackupDirName = ".update-backup";
+
+    /// <summary>失败提示窗口（MessageBox）的标题。</summary>
+    public const string FailureCaption = "光学平台更新未完成";
 
     public static int Main(string[] args)
     {
         var opt = UpdateOptions.Parse(args);
         if (opt.Error is not null)
         {
-            // 参数都不对就没法知道日志路径（也许刚好有 --log 能凑出来）——尽量写一行。
-            if (!string.IsNullOrWhiteSpace(opt.LogPath)) UpdateLog.Append(opt.LogPath, "错误：" + opt.Error);
-            Console.Error.WriteLine("OpticalBench.Updater: " + opt.Error);
-            return ExitFailure;
+            // 参数都不对也要让用户看见：能拉起 --restart 就拉起，否则至少弹提示（写日志尽力而为）。
+            string badLog = opt.LogPath ?? string.Empty;
+            UpdateLog.Append(badLog, "错误：" + opt.Error);
+            try { Console.Error.WriteLine("OpticalBench.Updater: " + opt.Error); } catch { }
+            return Fail(opt, badLog, "更新器参数错误：" + opt.Error, ExitFailure,
+                relaunch: true,
+                lead: "更新没有开始，安装目录未被改动，原来的版本仍可正常使用。");
         }
 
         return Run(opt);
@@ -50,34 +63,87 @@ public static class Program
         string targetDir = opt.Target;
         string digest = opt.DigestText;
 
-        Log($"开始：pid={Environment.ProcessId} zip={zipPath} target={targetDir} digest={digest}");
+        Log($"开始：pid={Environment.ProcessId} zip={zipPath} target={targetDir} digest={digest} minFreeBytes={opt.MinFreeBytes}");
 
-        // 0) 等主进程退出（最多 60 秒；超时继续并记日志）。
+        // 0) 等主进程退出（最多 opt.WaitSeconds 秒）。超时/出错一律中止并保留原状，不进入半更新状态。
         try
         {
             if (opt.WaitPid is int pid && pid > 0)
             {
                 bool exited = WaitForExit(pid, TimeSpan.FromSeconds(opt.WaitSeconds));
                 if (exited) Log($"主进程 {pid} 已退出。");
-                else Log($"等待主进程 {pid} 超时（{opt.WaitSeconds} 秒），继续执行。");
+                else
+                {
+                    bool stillRunning = IsProcessAlive(pid);
+                    Log($"等待主进程 {pid} 退出超时（{opt.WaitSeconds} 秒），中止更新，未改动任何文件。");
+                    return Fail(opt, log, $"等待主程序退出超时（{opt.WaitSeconds} 秒），已中止更新，未改动任何文件。", ExitFailure,
+                        relaunch: !stillRunning,
+                        lead: stillRunning
+                            ? "更新已中止，安装目录未被改动；原程序仍在运行。"
+                            : "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                        relaunchOkText: "已重新启动更新前的应用，可以继续使用。",
+                        relaunchAliveText: "原程序仍在运行，无需重新打开。");
+                }
             }
             else Log("未指定 --wait-pid，跳过等待。");
         }
         catch (Exception ex)
         {
-            Log("等待主进程时出错（继续）：" + ex.Message);
+            bool stillRunning = opt.WaitPid is int wpid && wpid > 0 && IsProcessAlive(wpid);
+            Log("等待主进程时出错，中止更新：" + ex.Message);
+            return Fail(opt, log, $"等待主程序退出时出错，已中止更新：{ex.Message}", ExitFailure,
+                relaunch: !stillRunning,
+                lead: stillRunning
+                    ? "更新已中止，安装目录未被改动；原程序仍在运行。"
+                    : "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                relaunchOkText: "已重新启动更新前的应用，可以继续使用。",
+                relaunchAliveText: "原程序仍在运行，无需重新打开。");
         }
 
-        // 1) 校验（fail-closed）：VerifyFile 失败即中止，不动任何文件。退出码 2。
+        // 1) 校验（fail-closed）：VerifyFile 失败即中止，不动安装目录任何文件。退出码 2。
+        //    校验值格式正确但内容不符（或读包失败）时，--zip 就是坏缓存：删除它，避免下次重试永远命中同一份坏包。
         Log("校验更新包 SHA-256 …");
         if (!UpdateIntegrity.VerifyFile(zipPath, digest, out string verifyError))
         {
             Log("错误：校验失败，未改动任何文件：" + verifyError);
-            return ExitVerifyFailed;
+            string? cacheNote = null;
+            if (UpdateIntegrity.TryParseDigest(digest, out _))
+            {
+                if (File.Exists(zipPath))
+                {
+                    try
+                    {
+                        File.SetAttributes(zipPath, FileAttributes.Normal);
+                        File.Delete(zipPath);
+                        Log("已删除校验失败的坏缓存：" + zipPath);
+                        cacheNote = "校验失败的更新包缓存已删除，下次更新会重新下载。";
+                    }
+                    catch (Exception dex)
+                    {
+                        Log("警告：删除坏缓存失败：" + dex.Message);
+                        cacheNote = $"删除校验失败的坏缓存失败：{dex.Message}。请手动删除后重试：{zipPath}";
+                    }
+                }
+            }
+            return Fail(opt, log, "更新包完整性校验失败：" + verifyError, ExitVerifyFailed,
+                relaunch: true,
+                lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                note: cacheNote,
+                relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
         }
         Log("校验通过。");
 
-        // 2) 解压到临时目录（也在 target 同盘下，方便之后移动；用 %TEMP% 也可以——失败也不污染 target）。
+        // 2) 磁盘空间预检（解压前，按 zip 目录估算）。不够就失败并保留原状，不写任何文件。
+        if (!DiskSpaceGuard.Check(zipPath, tempDir: null, targetDir, opt.MinFreeBytes, Log, out string diskError))
+        {
+            Log("错误：磁盘空间预检未通过，未改动任何文件：" + diskError);
+            return Fail(opt, log, diskError, ExitFailure,
+                relaunch: true,
+                lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
+        }
+
+        // 3) 解压到临时目录（%TEMP% 下独立目录——失败也不污染 target）。
         string tempDir = Path.Combine(Path.GetTempPath(), "OpticalBench.Update." + Guid.NewGuid().ToString("N"));
         string backupRoot = Path.Combine(targetDir, BackupDirName, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         try
@@ -87,27 +153,53 @@ public static class Program
             if (!UpdateIntegrity.ExtractZipSafely(zipPath, tempDir, out string extractError))
             {
                 Log("错误：解压失败：" + extractError);
-                return ExitFailure;
+                return Fail(opt, log, "更新包解压失败：" + extractError, ExitFailure,
+                    relaunch: true,
+                    lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                    relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
             }
 
-            // 3) 备份 → 覆盖；任何一步失败都回滚。
+            // 3b) 替换前按实际解压结果再查一次磁盘空间（可用空间可能在解压期间变化）。
+            if (!DiskSpaceGuard.Check(zipPath, tempDir, targetDir, opt.MinFreeBytes, Log, out diskError))
+            {
+                Log("错误：替换前磁盘空间复核未通过，未改动安装目录：" + diskError);
+                return Fail(opt, log, diskError, ExitFailure,
+                    relaunch: true,
+                    lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                    relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
+            }
+
+            // 4) 目标只读/可写性预检 → 备份 → 原子替换；替换阶段任何一步失败都回滚。
             try
             {
-                ApplyUpdate(tempDir, targetDir, backupRoot, Log);
+                UpdateTransaction.PreflightTarget(tempDir, targetDir, Log);
+                UpdateTransaction.Apply(tempDir, targetDir, backupRoot, Log);
             }
-            catch (Exception ex)
+            catch (UpdateAbortedException aex)
             {
-                Log("错误：覆盖失败，开始回滚：" + ex.Message);
-                try
+                Log("错误：更新前检查未通过，未改动安装目录：" + aex.Message);
+                return Fail(opt, log, aex.Message, ExitFailure,
+                    relaunch: true,
+                    lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
+                    relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
+            }
+            catch (UpdateApplyException uex)
+            {
+                Log("错误：" + uex.Message + (uex.RollbackOk ? "（已回滚）" : "（回滚未完全成功）"));
+                if (uex.RollbackOk)
                 {
-                    Rollback(tempDir, targetDir, backupRoot, Log);
-                    Log("回滚完成。");
+                    return Fail(opt, log, "替换文件失败，已自动回滚到更新前的版本：" + uex.OriginalMessage, ExitFailure,
+                        relaunch: true,
+                        lead: "更新失败，已回滚到更新前的版本，原版本仍可正常使用。",
+                        relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
                 }
-                catch (Exception rex)
-                {
-                    Log("严重：回滚失败：" + rex.Message);
-                }
-                return ExitFailure;
+                return Fail(opt, log,
+                    "替换文件失败，且自动回滚未完全成功：" + uex.OriginalMessage +
+                    (string.IsNullOrWhiteSpace(uex.RollbackDetail) ? "" : "；回滚问题：" + uex.RollbackDetail), ExitFailure,
+                    relaunch: true,
+                    lead: "更新失败，安装目录可能不完整。旧文件备份已保留，请按提示恢复或重新下载完整安装包覆盖安装。",
+                    note: "旧文件备份目录：" + uex.BackupRoot,
+                    relaunchOkText: "已尝试重新启动应用。");
             }
 
             Log("更新完成。备份在：" + backupRoot);
@@ -115,42 +207,136 @@ public static class Program
         catch (Exception ex)
         {
             Log("错误：" + ex.Message);
-            return ExitFailure;
+            return Fail(opt, log, "更新过程中出错：" + ex.Message, ExitFailure,
+                relaunch: true,
+                lead: "更新已中止，安装目录未被替换，原来的版本仍可正常使用。",
+                relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
         }
         finally
         {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
 
-        // 4) 成功后启动 --restart 指定的 exe。
+        // 5) 成功后启动 --restart 指定的 exe。
         if (!string.IsNullOrWhiteSpace(opt.RestartPath))
         {
-            try
+            if (!TryStartApp(opt.RestartPath, out string startError))
             {
-                if (!File.Exists(opt.RestartPath))
-                {
-                    Log("错误：--restart 指定的程序不存在：" + opt.RestartPath);
-                    return ExitFailure;
-                }
-                var psi = new ProcessStartInfo
-                {
-                    FileName = opt.RestartPath,
-                    WorkingDirectory = Path.GetDirectoryName(opt.RestartPath) ?? targetDir,
-                    UseShellExecute = true,
-                };
-                Process.Start(psi);
-                Log("已启动：" + opt.RestartPath);
+                Log("错误：启动新版本失败：" + startError);
+                return Fail(opt, log, "更新文件已替换完成，但启动新版本失败：" + startError, ExitFailure,
+                    relaunch: true,
+                    lead: "更新文件已经替换完成，但新版本没有自动启动。",
+                    note: "请手动启动：" + opt.RestartPath,
+                    relaunchOkText: "已重新尝试启动应用。");
             }
-            catch (Exception ex)
-            {
-                Log("错误：启动失败：" + ex.Message);
-                return ExitFailure;
-            }
+            Log("已启动：" + opt.RestartPath);
         }
         else Log("未指定 --restart，未启动程序。");
 
         Log("完成：退出码 0。");
         return ExitOk;
+    }
+
+    /// <summary>
+    /// 统一的失败出口：记录日志 → 尽力重新拉起应用 → 弹独立提示窗口说明原因 → 返回退出码。
+    /// <paramref name="relaunch"/> 为 false 表示主进程仍在运行（超时），不重复拉起。
+    /// </summary>
+    private static int Fail(UpdateOptions opt, string log, string reason, int exitCode, bool relaunch, string lead,
+        string? note = null, string relaunchOkText = "已重新启动更新前的应用，可以继续使用。", string relaunchAliveText = "原程序仍在运行，无需重新打开。")
+    {
+        UpdateLog.Append(log, "失败（退出码 " + exitCode + "）：" + reason);
+        try { Console.Error.WriteLine("OpticalBench.Updater: " + reason); } catch { }
+
+        string relaunchLine;
+        if (relaunch)
+        {
+            if (TryRelaunch(opt, log, out string? launchError))
+                relaunchLine = relaunchOkText;
+            else
+                relaunchLine = "自动重新启动应用失败：" + launchError +
+                    (string.IsNullOrWhiteSpace(opt.RestartPath) ? "。" : "。请手动启动：" + opt.RestartPath + "。");
+        }
+        else relaunchLine = relaunchAliveText;
+
+        var sb = new StringBuilder();
+        sb.AppendLine(lead);
+        sb.AppendLine();
+        sb.AppendLine("原因：" + reason);
+        sb.AppendLine();
+        sb.AppendLine(relaunchLine);
+        if (!string.IsNullOrWhiteSpace(note)) sb.AppendLine(note);
+        if (!string.IsNullOrWhiteSpace(log)) sb.AppendLine("详细日志：" + log);
+        string text = sb.ToString().TrimEnd();
+
+        UpdateLog.Append(log, "向用户显示失败提示窗口。");
+        if (!PromptWindow.Show(FailureCaption, text, out string promptError))
+        {
+            // 连提示窗口都弹不出来（极少见：无交互桌面等）：至少写日志与 stderr，不静默。
+            UpdateLog.Append(log, "警告：失败提示窗口未能显示：" + promptError);
+            try { Console.Error.WriteLine(FailureCaption + Environment.NewLine + text); } catch { }
+        }
+        UpdateLog.Append(log, "结束：退出码 " + exitCode + "。");
+        return exitCode;
+    }
+
+    /// <summary>失败时重新拉起更新前的应用：优先 --restart；不存在时退回目标目录下的 OpticalBench.App.exe。</summary>
+    private static bool TryRelaunch(UpdateOptions opt, string log, out string? error)
+    {
+        error = null;
+        string? exe = opt.RestartPath;
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(opt.TargetDir))
+                {
+                    string candidate = Path.Combine(opt.TargetDir, "OpticalBench.App.exe");
+                    if (File.Exists(candidate)) exe = candidate;
+                }
+            }
+            catch { /* 忽略路径非法 */ }
+        }
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            error = "未指定 --restart，找不到可重新启动的应用";
+            UpdateLog.Append(log, "失败处理：" + error);
+            return false;
+        }
+        if (!TryStartApp(exe, out string err))
+        {
+            error = err;
+            UpdateLog.Append(log, "失败处理：重新拉起应用失败：" + err);
+            return false;
+        }
+        UpdateLog.Append(log, "失败处理：已重新拉起应用：" + exe);
+        return true;
+    }
+
+    /// <summary>用 ShellExecute 启动 exe（与更新成功后的重启方式一致）。</summary>
+    private static bool TryStartApp(string exe, out string error)
+    {
+        error = string.Empty;
+        try
+        {
+            if (!File.Exists(exe))
+            {
+                error = "找不到程序：" + exe;
+                return false;
+            }
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? string.Empty,
+                UseShellExecute = true,
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     /// <summary>等 pid 退出；到点还没退出返回 false。进程不存在视为已退出。</summary>
@@ -159,86 +345,30 @@ public static class Program
         Process p;
         try { p = Process.GetProcessById(pid); }
         catch (ArgumentException) { return true; }   // 进程已不存在
+        using (p)
+        {
+            if (p.HasExited) return true;
+            double ms = timeout.TotalMilliseconds;
+            int waitMs = ms >= int.MaxValue ? int.MaxValue : (int)Math.Max(0, ms);
+            if (p.WaitForExit(waitMs)) return true;
+            return p.HasExited;
+        }
+    }
+
+    /// <summary>进程是否还活着（拿不准时按“活着”处理，避免与仍运行的主进程重复启动）。</summary>
+    private static bool IsProcessAlive(int pid)
+    {
         try
         {
-            using (p)
-            {
-                if (p.HasExited) return true;
-                if (p.WaitForExit((int)timeout.TotalMilliseconds)) return true;
-                return p.HasExited;
-            }
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
         }
-        catch (Exception) { return false; }
-    }
-
-    /// <summary>把 tempDir（已解压）的内容备份后覆盖进 targetDir。任何一步失败抛异常（由调用方回滚）。</summary>
-    private static void ApplyUpdate(string tempDir, string targetDir, string backupRoot, Action<string> log)
-    {
-        var files = Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories);
-        log($"待覆盖文件 {files.Length} 个；备份到 {backupRoot}");
-
-        foreach (string src in files)
-        {
-            string rel = Path.GetRelativePath(tempDir, src);
-            string dst = Path.Combine(targetDir, rel);
-
-            // 备份要被覆盖的旧文件（存在才算）；覆盖前先记下它。
-            if (File.Exists(dst))
-            {
-                string bak = Path.Combine(backupRoot, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(bak)!);
-                File.Copy(dst, bak, overwrite: true);
-            }
-            else
-            {
-                // 新文件：记一个标记，回滚时删掉（备份目录里放个 .new 清单）。
-                string marker = Path.Combine(backupRoot, ".new.txt");
-                Directory.CreateDirectory(backupRoot);
-                File.AppendAllText(marker, rel + "\n");
-            }
-        }
-
-        foreach (string src in files)
-        {
-            string rel = Path.GetRelativePath(tempDir, src);
-            string dst = Path.Combine(targetDir, rel);
-            string? parent = Path.GetDirectoryName(dst);
-            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-            File.Copy(src, dst, overwrite: true);
-            log("已覆盖：" + rel);
-        }
-    }
-
-    /// <summary>从备份恢复：被覆盖的文件拷回去；新增的文件删掉。</summary>
-    private static void Rollback(string tempDir, string targetDir, string backupRoot, Action<string> log)
-    {
-        if (Directory.Exists(backupRoot))
-        {
-            foreach (string bak in Directory.GetFiles(backupRoot, "*", SearchOption.AllDirectories))
-            {
-                string rel = Path.GetRelativePath(backupRoot, bak);
-                if (rel == ".new.txt") continue;
-                string dst = Path.Combine(targetDir, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-                File.Copy(bak, dst, overwrite: true);
-                log("已恢复：" + rel);
-            }
-            string newList = Path.Combine(backupRoot, ".new.txt");
-            if (File.Exists(newList))
-            {
-                foreach (string line in File.ReadAllLines(newList))
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    string dst = Path.Combine(targetDir, line);
-                    try { if (File.Exists(dst)) File.Delete(dst); } catch { }
-                    log("已删除新增：" + line);
-                }
-            }
-        }
+        catch (ArgumentException) { return false; }
+        catch { return true; }
     }
 }
 
-/// <summary>解析下来的命令行参数（--zip/--target/--digest/--restart/--wait-pid/--log）。</summary>
+/// <summary>解析下来的命令行参数（--zip/--target/--digest/--restart/--wait-pid/--wait-seconds/--log/--min-free-bytes）。</summary>
 public sealed class UpdateOptions
 {
     public string? ZipPath { get; set; }
@@ -248,6 +378,9 @@ public sealed class UpdateOptions
     public int? WaitPid { get; set; }
     public string? LogPath { get; set; }
     public int WaitSeconds { get; set; } = Program.DefaultWaitSeconds;
+
+    /// <summary>磁盘空间预检要求的最低剩余空间（安全余量，字节；默认 0；调大可用于模拟空间不足）。</summary>
+    public ulong MinFreeBytes { get; set; }
 
     /// <summary>解析失败的原因（null 表示 OK）。</summary>
     public string? Error { get; set; }
@@ -290,6 +423,12 @@ public sealed class UpdateOptions
                     string ws = Need(key);
                     if (!int.TryParse(ws, out int wsec) || wsec < 0) o.Error ??= $"--wait-seconds 不是非负整数：{ws}";
                     else o.WaitSeconds = wsec;
+                    break;
+                case "--min-free-bytes":
+                    string mf = Need(key);
+                    if (!ulong.TryParse(mf, NumberStyles.None, CultureInfo.InvariantCulture, out ulong mfb))
+                        o.Error ??= $"--min-free-bytes 不是非负整数（字节）：{mf}";
+                    else o.MinFreeBytes = mfb;
                     break;
                 default:
                     o.Error ??= $"未知参数：{a}";
