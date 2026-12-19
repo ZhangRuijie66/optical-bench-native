@@ -532,6 +532,18 @@ public static class AssemblyResolver
             if (opt is not null) el.Pos = opt.Pos;
         }
 
+        // 插片不能单独存在：宿主（立方体）被删时把插片一并删掉，否则它会脱离成「单独摆在桌面上」的非法状态。
+        // 插片里的光学件先回填世界位置再随插片一起删零件——光学件留在场景里（与「删镜架不删光学件」一致）。
+        foreach (var child in scene.ChildrenOf(partId).Where(AssemblyRules.IsInsertPart).ToList())
+        {
+            foreach (var el in scene.Elements.Where(e => string.Equals(e.MountPartId, child.Id, StringComparison.Ordinal)))
+            {
+                var opt = resolved.Optic(el.Id);
+                if (opt is not null) el.Pos = opt.Pos;
+            }
+            scene.RemovePart(child.Id);
+        }
+
         return scene.RemovePart(partId);
     }
 
