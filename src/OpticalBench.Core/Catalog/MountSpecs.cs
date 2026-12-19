@@ -71,9 +71,11 @@ public static class MountSpecs
             // 五轴调整架（Ø1″，俯仰/偏摆/X/Y/Z）：机身朝 +Z；接杆孔在 −Y 面、沿光轴偏离光学中心（LugOffsetMm）。
             ["K5X1"] = new("K5X1", "K5X1 五轴调整架 (Ø1″，俯仰/偏摆/X/Y/Z)", "km", "K5X1", 27, Generic, LugOffsetMm: 3.398),
             ["KC5X1"] = new("KC5X1", "KC5X1 五轴调整架 (Ø1″，兼容 30 mm 笼式)", "km", "KC5X1", 27, Generic, LugOffsetMm: 7.62),
-            // 滤光片立方体插片（Ø25 mm 滤光片）：无接杆孔；只画官方模型。
-            ["DFM1T3"] = new("DFM1T3", "DFM1T3 滤光片插片 (Ø25 mm，30 mm 笼式立方体)", "insert", "DFM1T3", 25,
-                [ElementType.Filter, ElementType.Dichroic]),
+            // 滤光片立方体插片（Thorlabs DFM1T3：for Ø25 mm Fluorescence Filters）：无接杆孔；只画官方模型。
+            // 座孔半径 12.80（Ø25.6），所以默认的 Ø25.4 滤光片装得下。
+            // 不列 Dichroic：PartCatalog.OpticDiameter 没有 Dichroic 分支（落到默认 36），列了也永远装不进。
+            ["DFM1T3"] = new("DFM1T3", "DFM1T3 滤光片插片 (Ø25 mm，30 mm 笼式立方体)", "insert", "DFM1T3", 25.4,
+                [ElementType.Filter]),
             // RMS 螺纹物镜座（RMS 螺纹 Ø20.3）：无接杆孔；只画官方模型。
             ["HCS010"] = new("HCS010", "HCS010 RMS 物镜座 (RMS 螺纹 Ø20.3)", "objective", "HCS010", 20, Generic),
         };

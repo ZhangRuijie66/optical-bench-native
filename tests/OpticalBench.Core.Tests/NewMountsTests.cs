@@ -37,8 +37,8 @@ public class NewMountsTests
         var dfm = MountSpecs.Get("DFM1T3");
         Assert.Equal("insert", dfm.Style);
         Assert.Equal("DFM1T3", dfm.ModelKey);
-        Assert.Equal(25, dfm.MaxOpticDiameter);
-        Assert.Equal([ElementType.Filter, ElementType.Dichroic], dfm.AllowedTypes);
+        Assert.Equal(25.4, dfm.MaxOpticDiameter);
+        Assert.Equal([ElementType.Filter], dfm.AllowedTypes);
 
         var hcs = MountSpecs.Get("HCS010");
         Assert.Equal("objective", hcs.Style);
@@ -171,7 +171,7 @@ public class NewMountsTests
     }
 
     [Fact]
-    public void FilterInsert_AcceptsFilterAndDichroic_NotLens()
+    public void FilterInsert_AcceptsFilter_RejectsLensAndDichroic()
     {
         var scene = new Scene();
         var dfm = AddPart(scene, "DFM1T3");
@@ -179,15 +179,21 @@ public class NewMountsTests
         scene.Add(lens);
         var filter = ElementLibrary.Create("filter", scene);
         scene.Add(filter);
+        var dichroic = ElementLibrary.Create("dichroic", scene);
+        scene.Add(dichroic);
 
+        // 类型不匹配：透镜与二向色镜（DFM1T3 是荧光滤光片插片；OpticDiameter 也没有 Dichroic 分支）
         Assert.False(AssemblyRules.CanMountOptic(scene, dfm, lens, out var why));
         Assert.Contains("类型不匹配", why);
-        // 默认滤光片 Ø25.4 > 25 上限 → 拒；Ø25 的滤光片 / 二向色镜能装
+        Assert.False(AssemblyRules.CanMountOptic(scene, dfm, dichroic, out var whyDichroic));
+        Assert.Contains("类型不匹配", whyDichroic);
+
+        // 默认滤光片 Ø25.4：座孔 Ø25.6，装得下
+        Assert.True(AssemblyRules.CanMountOptic(scene, dfm, filter, out _));
+
+        // 超过座孔口径的滤光片被拒
+        filter.Params.Set("diameter", 30d);
         Assert.False(AssemblyRules.CanMountOptic(scene, dfm, filter, out var whyBig));
         Assert.Contains("最大装", whyBig);
-        filter.Params.Set("diameter", 25d);
-        Assert.True(AssemblyRules.CanMountOptic(scene, dfm, filter, out _));
-        // 二向色镜在 AllowedTypes 里（类型通过）；口径按 OpticDiameter 的既有口径（Dichroic 走默认 36 → 超 25 上限）
-        Assert.Contains(ElementType.Dichroic, MountSpecs.Get("DFM1T3").AllowedTypes);
     }
 }
