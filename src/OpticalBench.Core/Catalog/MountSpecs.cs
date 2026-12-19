@@ -14,11 +14,15 @@ namespace OpticalBench.Core.Catalog;
 /// </summary>
 /// <param name="Key">条目键（= <see cref="Part.ModelKey"/>）</param>
 /// <param name="Label">界面文案</param>
-/// <param name="Style">几何风格：lmr / km / tube / cage / cube / kcb1 / platform / plate / housing</param>
+/// <param name="Style">几何风格：lmr / km / tube / cage / cube / kcb1 / platform / plate / housing / insert / objective</param>
 /// <param name="ModelKey">官方模型 key；程序化件为 null</param>
 /// <param name="MaxOpticDiameter">能装下的最大光学件口径（mm）；0 = 不按口径限制</param>
 /// <param name="AllowedTypes">允许装的元件类型</param>
 /// <param name="RequiresCube">分束镜 / 二向色镜必须选立方形态才能装</param>
+/// <param name="LugOffsetMm">
+/// 竖直轴线（接杆）相对光学中心沿光轴方向的偏移（mm）；null = 按 <see cref="MountSpecs.LugOffset"/> 的 style 分派。
+/// 只给「光学中心不在接杆孔正上方」的官方模型用（如 K5X1 的接杆孔在 −Y 面、偏离光学中心 +3.398 mm）。
+/// </param>
 public sealed record MountSpec(
     string Key,
     string Label,
@@ -26,7 +30,8 @@ public sealed record MountSpec(
     string? ModelKey,
     double MaxOpticDiameter,
     ElementType[] AllowedTypes,
-    bool RequiresCube = false);
+    bool RequiresCube = false,
+    double? LugOffsetMm = null);
 
 /// <summary>全部镜架规格与装夹判定。</summary>
 public static class MountSpecs
@@ -63,6 +68,14 @@ public static class MountSpecs
             ["PLATFORM"] = new("PLATFORM", "棱镜平台", "platform", null, 0, [ElementType.Prism]),
             ["PLATE"] = new("PLATE", "屏幕 / 样品夹持座", "plate", null, 0, PlateLike),
             ["HOUSING"] = new("HOUSING", "光源壳体托架", "housing", null, 0, Sources),
+            // 五轴调整架（Ø1″，俯仰/偏摆/X/Y/Z）：机身朝 +Z；接杆孔在 −Y 面、沿光轴偏离光学中心（LugOffsetMm）。
+            ["K5X1"] = new("K5X1", "K5X1 五轴调整架 (Ø1″，俯仰/偏摆/X/Y/Z)", "km", "K5X1", 27, Generic, LugOffsetMm: 3.398),
+            ["KC5X1"] = new("KC5X1", "KC5X1 五轴调整架 (Ø1″，兼容 30 mm 笼式)", "km", "KC5X1", 27, Generic, LugOffsetMm: 7.62),
+            // 滤光片立方体插片（Ø25 mm 滤光片）：无接杆孔；只画官方模型。
+            ["DFM1T3"] = new("DFM1T3", "DFM1T3 滤光片插片 (Ø25 mm，30 mm 笼式立方体)", "insert", "DFM1T3", 25,
+                [ElementType.Filter, ElementType.Dichroic]),
+            // RMS 螺纹物镜座（RMS 螺纹 Ø20.3）：无接杆孔；只画官方模型。
+            ["HCS010"] = new("HCS010", "HCS010 RMS 物镜座 (RMS 螺纹 Ø20.3)", "objective", "HCS010", 20, Generic),
         };
 
         // 透镜套管：SM1 / SM2 全系列（长度取型号库），口径上限按系列螺纹定。
@@ -152,6 +165,10 @@ public static class MountSpecs
             case "km":
                 return (spec.ModelKey is not null ? MinY(spec.ModelKey) : null) ?? -(r + 26d);
 
+            case "insert":
+            case "objective":
+                return MinY(spec.ModelKey ?? "") ?? -(r + 14d);
+
             case "tube":
             {
                 var tube = TubeInfo(spec);
@@ -202,6 +219,8 @@ public static class MountSpecs
     public static double LugOffset(MountSpec spec, OpticalElement? optic)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        // 按型号显式给定的偏移优先（新官方模型：光学中心不在接杆孔正上方，见 spec.LugOffsetMm）。
+        if (spec.LugOffsetMm is { } explicitOffset) return explicitOffset;
         switch (spec.Style)
         {
             case "plate":

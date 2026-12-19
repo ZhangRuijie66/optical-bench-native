@@ -84,6 +84,21 @@ SPECS += [
     # 卧放：U 形卡口圆心在原点、压块本体底面 z=0、长臂朝 -Y；螺丝网格以自身轴心为原点
     dict(key='CF125C', part='CF125C/M', file='CF125C_M.step', material='silver', lin=0.22, ang=0.6,
          R=((1, 0, 0), (0, 0, -1), (0, 1, 0)), t=(0, 0, 6.6), split='fork_screw'),
+    # ── 追加的 4 个官方模型（2026-12-19，按 append 模式加入模型包；params = R·(raw − origin)，t = −R·origin） ──
+    # K5X1 五轴调整架：光轴 raw Z 过 (25.4, 25.4)，origin (25.4, 25.4, −13.05)；app_x=raw_y, app_y=−raw_x, app_z=raw_z
+    # （绕 Z 转 −90°，把 raw +X 接杆面转到 app −Y）。接杆孔沿光轴 z=+3.398（MountSpecs.LugOffsetMm）。
+    dict(key='K5X1', part='K5X1', file='K5X1.step', material='black', lin=0.24, ang=0.62,
+         R=((0, 1, 0), (-1, 0, 0), (0, 0, 1)), t=(-25.4, 25.4, 13.05)),
+    # KC5X1 五轴调整架（兼容 30 mm 笼式）：光轴 raw X，origin (26.99, 0, 0)；在 frames-confirm 给的 R 上再绕 app Y
+    # 转 180°，让机身朝 +Z（与 KM100 / K5X1 一致）。接杆孔沿光轴 z=+7.62（MountSpecs.LugOffsetMm）。
+    dict(key='KC5X1', part='KC5X1', file='KC5X1.step', material='black', lin=0.24, ang=0.62,
+         R=((0, 1, 0), (0, 0, -1), (-1, 0, 0)), t=(0.0, 0.0, 26.99)),
+    # DFM1T3 滤光片立方体插片：X/Z 两通道同构（45° 二向色镜面），取 Z 通道为光轴；origin (4.04, 26.57, 35.33)；无接杆孔。
+    dict(key='DFM1T3', part='DFM1T3', file='DFM1T3.step', material='black', lin=0.24, ang=0.62,
+         t=(-4.04, -26.57, -35.33)),
+    # HCS010 RMS 螺纹物镜座（挠性位移台用）：origin (−7.84, 8.83, 24.95)；无接杆孔；最低点是中央凸榫。
+    dict(key='HCS010', part='HCS010', file='HCS010.step', material='black', lin=0.24, ang=0.62,
+         t=(7.84, -8.83, -24.95)),
 ]
 
 
