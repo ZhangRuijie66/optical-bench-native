@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# windows-latest 的 Python 3.11 默认 stdout 是 cp1252，build_tokens.py --check 打印中文会
+# UnicodeEncodeError；强制 UTF-8 让它正常跑完 42 项对比度校验（脚本本身与校验逻辑不改）。
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+
 # 同一 ref 上只保留最新一次运行：PR 的新提交会取消旧运行；分支 push / tag 发版不取消。
 concurrency:
   group: ci-${{ github.ref }}
