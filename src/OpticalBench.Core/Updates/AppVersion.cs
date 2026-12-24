@@ -12,7 +12,7 @@ namespace OpticalBench.Core.Updates;
 public readonly record struct AppVersion(int Major, int Minor, int Patch) : IComparable<AppVersion>
 {
     /// <summary>当前应用版本。</summary>
-    public static AppVersion Current { get; } = new(1, 4, 1);
+    public static AppVersion Current { get; } = new(1, 5, 0);
 
     /// <summary>解析 "1.2.3" / "v1.2.3" / "1.2"（缺的段按 0）；"-beta" 之类的后缀忽略。失败返回 false。</summary>
     public static bool TryParse(string? text, out AppVersion version)
