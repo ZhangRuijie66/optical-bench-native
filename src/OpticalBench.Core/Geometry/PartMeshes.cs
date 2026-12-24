@@ -384,8 +384,11 @@ public static class PartMeshes
 
                     var offset = PartAdjustments.FiveAxisOffset(part);
                     var cell = OfficialModels.Get(spec.CellModelKey);
+                    // 可动座与固定镜架一样随背光侧 RotateY(180)，再平移 X/Y/Z 偏移（偏移在世界/基座方向与光学件一致），
+                    // 否则 back = -1 时可动座会从背面戳出镜架。角色标签保留 "#cell" 仅供区分两份网格；
+                    // 它不是调节角色，点按是否进调节模式由界面先查 PartAdjustments.TryGet 决定（B11）。
                     bool cellDrawn = cell is not null &&
-                        official(spec.CellModelKey, d => d.Translate(offset).Bake(basis), null, "cell");
+                        official(spec.CellModelKey, d => (back < 0 ? d.RotateY(180) : d).Translate(offset).Bake(basis), null, "cell");
 
                     if (!frameDrawn)
                     {

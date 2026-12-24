@@ -14,7 +14,7 @@ namespace OpticalBench.Core.Tests;
 /// App 层的 MainPage 不能在本测试工程里运行（测试工程只引用 Core）；这里用同样的 Core 操作复现
 /// 「打开 → 改动 → 失焦自动保存（只更新已保存签名、不清历史）→ 再改动 → 撤销 / 重做」的状态机，
 /// 断言 <c>SceneJson.Save(scene) == 已保存签名</c>（不脏）与不等（脏）分别出现在哪些位置。
-/// 也复现「显式保存 = 清空并重建基线」后 Ctrl+Z 不可用、新改动仍可撤回保存点。
+/// 也复现 A11 统一后的语义：显式保存与自动保存一样只标历史保存点、保留历史，撤回保存点不脏、越过保存点变脏。
 /// </para>
 /// </summary>
 public class SaveSignatureDirtyTests
@@ -119,7 +119,7 @@ public class SaveSignatureDirtyTests
     }
 
     [Fact]
-    public void ExplicitSave_ResetsBaseline_UndoIsUnavailable_AndLaterEditsStillUndoBackToSavedPoint()
+    public void ExplicitSave_MarksSavePointLikeAutoSave_KeepsUndoHistory_AndSavePointUndoIsClean()
     {
         var rig = BuildRig();
         var scene = rig.Scene;
@@ -127,56 +127,72 @@ public class SaveSignatureDirtyTests
         string saved = SceneJson.Save(scene);
         var history = new SceneHistory();
         history.Push(scene);
+        history.MarkSavePoint();
 
         rig.Lens.Params.Set("f", 250d);
         history.Push(scene);
         Assert.True(history.CanUndo);
         Assert.True(WouldBeDirty(scene, saved));
 
-        // 显式保存（保存当前项目 / 保存为新项目）：刷新已保存签名 + Clear() + Push(scene) 重建基线。
+        // 显式保存（A11 与自动保存统一）：更新已保存签名 + MarkSavePoint()，不清历史、仍可撤销回保存前。
         saved = SceneJson.Save(scene);
-        history.Clear();
-        history.Push(scene);
+        history.MarkSavePoint();
         Assert.False(WouldBeDirty(scene, saved));
-        Assert.Equal(0, history.Count);
-        Assert.False(history.CanUndo);
-        Assert.False(history.Undo(scene));       // 显式保存后 Ctrl+Z → App 提示「没有可撤销的操作」
-        Assert.False(WouldBeDirty(scene, saved));
+        Assert.Equal(1, history.Count);
+        Assert.True(history.CanUndo);
+        Assert.True(history.IsAtSavePoint);
 
-        // 保存后的新改动：同样可撤销回新基线（保存点）→ 不脏；保存前的旧历史已不可达。
+        // 保存后的新改动：记一步 → 脏；撤销回保存点 → 干净且 IsAtSavePoint；再撤销越过保存点 → 又脏。
         rig.Lens.Params.Set("f", 300d);
         history.Push(scene);
         Assert.True(WouldBeDirty(scene, saved));
-        Assert.Equal(1, history.Count);
+        Assert.Equal(2, history.Count);
+        Assert.False(history.IsAtSavePoint);
+
         Assert.True(history.Undo(scene));
         Assert.False(WouldBeDirty(scene, saved));
-        Assert.False(history.CanUndo);           // 撤销只回到保存点为止，回不到保存前的 f=250 / 初始状态
+        Assert.True(history.IsAtSavePoint);
         Assert.Equal(250d, scene.FindById(rig.Lens.Id)!.GetDouble("f"));
+
+        Assert.True(history.Undo(scene));
+        Assert.True(WouldBeDirty(scene, saved));
+        Assert.False(history.IsAtSavePoint);
+
+        // 重做两步：先回保存点（干净），再越过保存点（脏）。
+        Assert.True(history.Redo(scene));
+        Assert.False(WouldBeDirty(scene, saved));
+        Assert.True(history.IsAtSavePoint);
+        Assert.True(history.Redo(scene));
+        Assert.True(WouldBeDirty(scene, saved));
+        Assert.False(history.IsAtSavePoint);
     }
 
     [Fact]
-    public void AutoSaveWriteback_StaleDerivedParamsInsideUndoSnapshot_StillCompareCleanAtSavedPoint()
+    public void ReadOnlySave_StaleDerivedParamsInsideUndoSnapshot_StillCompareCleanAtSavedPoint()
     {
         var rig = BuildRig();
         var scene = rig.Scene;
 
-        // 打开 / 上一步保存：旧模型派生参数被回写进透镜（mount = "post"）。
+        // 初始场景里透镜内存参数保持初始值（initialMount），只读 Save 不改内存，但导出 JSON 含正确旧参数（"post"）。
+        string initialMount = rig.Lens.GetString("mount");
         string opened = SceneJson.Save(scene);
-        Assert.Equal("post", rig.Lens.GetString("mount"));
+        Assert.Equal(initialMount, rig.Lens.GetString("mount"));
+        Assert.Contains("\"mount\": \"post\"", opened);
         var history = new SceneHistory();
         history.Push(scene);
 
         // 改动 1：换镜架型号 LMR1 → KM100。提交时只 Resolve + Push（不存档）：
-        // 活场景里透镜上的派生参数还是旧的（mount = "post"），历史快照原样记下这份「未回写」的状态。
+        // 活场景里透镜上的旧派生参数仍是旧值（mount = "post"），历史快照原样记下。
         rig.Mount.ModelKey = "KM100";
         AssemblyResolver.Resolve(scene);
         history.Push(scene);
-        Assert.Equal("post", rig.Lens.GetString("mount"));
+        Assert.Equal(initialMount, rig.Lens.GetString("mount"));
 
-        // 失焦自动保存：ProjectStore.Save → SceneJson.Save 把派生参数回写成新值（mount = "kb1"），
-        // 已保存签名按回写后的内容计算；历史保留，栈顶快照仍是回写前的旧值。
+        // 失焦自动保存：SceneJson.Save 输出带 mount = "kb1" 的正文，但不回写活场景内存参数。
         string autoSaved = SceneJson.Save(scene);
-        Assert.Equal("kb1", rig.Lens.GetString("mount"));
+        Assert.Equal(initialMount, rig.Lens.GetString("mount"));
+        Assert.Contains("\"mount\": \"kb1\"", autoSaved);
+        Assert.Equal("kb1", SceneJson.Load(autoSaved).FindById(rig.Lens.Id)!.GetString("mount"));
         Assert.NotEqual(opened, autoSaved);
         Assert.True(history.CanUndo);
 
@@ -186,10 +202,10 @@ public class SaveSignatureDirtyTests
         history.Push(scene);
         Assert.True(WouldBeDirty(scene, autoSaved));
 
-        // 撤销 1 步：回到自动保存时的状态。还原出的快照带着旧的派生参数（"post"），
-        // 但存档签名会按当前装配重新回写派生参数，落盘正文与已保存签名逐字相等 → 不脏。
+        // 撤销 1 步：回到自动保存时的状态。还原快照内存里 mount 仍是旧内存值 initialMount，
+        // 但只读签名按当前装配实时叠加派生旧参数，导出正文与已保存签名逐字相等 → 不脏。
         Assert.True(history.Undo(scene));
-        Assert.Equal("post", scene.FindById(rig.Lens.Id)!.GetString("mount"));
+        Assert.Equal(initialMount, scene.FindById(rig.Lens.Id)!.GetString("mount"));
         Assert.Equal(autoSaved, SceneJson.Save(scene));
 
         // 再撤销 1 步：回到打开时的状态（LMR1）→ 与保存点不同 → 重新变脏。

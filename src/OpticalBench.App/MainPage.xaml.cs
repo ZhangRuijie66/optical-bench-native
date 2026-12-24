@@ -52,7 +52,7 @@ public sealed partial class MainPage : Page
     private string _statusExtra = "";
     private bool _ready;
 
-    // 存档脏判定。_cleanSignature = 上次保存（显式 / 自动）或新建 / 打开 / 导入时的「存档签名」（SceneJson.Save 正文）。
+    // 存档脏判定。_cleanSignature = 上次保存（显式 / 自动）或新建 / 打开 / 导入时的「存档签名」（SceneJson.Save 只读正文）。
     // IsDirty 用当前场景的存档签名与它比较：撤销回上次保存的状态会重新变干净，改到别的状态就变脏。
     // _dirty 只是改动入口的廉价提示（拖动途中置位，避免每次改动都序列化整个场景），不再单独代表脏。
     private bool _dirty;
@@ -93,6 +93,7 @@ public sealed partial class MainPage : Page
     private bool _clampRotating;     // 正在拖动压块转动：此时不让「已拧紧的螺丝自动对孔」把角度拽回去
     private Windows.Foundation.Point _pressPoint;
     private Windows.Foundation.Point _orbitLast;
+    private Vector3 _dragDropWorld;                 // 最近一次实体拖动的落点（每帧 Refresh 里更新装配高亮用）
 
     // 从零件库拖到桌面
     private string? _pendingLibraryKey;
@@ -747,11 +748,11 @@ public sealed partial class MainPage : Page
 
     /// <summary>
     /// 是否有未保存的修改：<b>当前场景的存档签名</b>是否偏离<b>上次保存（显式 / 自动）或新建 / 打开 / 导入时的存档签名</b>。
-    /// 不再看「历史里还有没有可撤销的步数」——失焦 / 门户前自动保存不清空历史，但保存后场景与磁盘一致，应当算干净。
+    /// 显式保存与自动保存都只更新保存签名、标历史保存点而不清历史（A11），所以只能靠签名比对判断脏。
     /// <para>
-    /// 签名就是 <see cref="SceneJson.Save"/> 写出的正文（与落盘内容同一口径；该调用会先把零件装配体回写成旧元件参数，
-    /// 这是既有行为）。所以撤销 / 重做还原出来的新对象、自动保存回写派生参数前后，只要「现在存下去」的内容不变，
-    /// 签名就相同：回到上次保存的那个状态不脏，撤到更早的状态或重做越过保存点重新变脏。
+    /// 签名就是只读 <see cref="SceneJson.Save"/> 写出的正文（与落盘内容同一口径；旧模型派生参数只叠加在导出副本上，
+    /// 不改活场景，A7）。撤销 / 重做还原出来的新对象、派生参数在内存里是否回写都不影响签名：
+    /// 回到上次保存的那个状态不脏，撤到更早的状态或重做越过保存点重新变脏。
     /// </para>
     /// <para>
     /// <see cref="_dirty"/> 只是改动入口留下的廉价提示：置过位、或已经打开项目（兜底漏标入口）时才去比对签名；
@@ -788,16 +789,16 @@ public sealed partial class MainPage : Page
         }
     }
 
-    /// <summary>保存成功（显式 / 自动）或新建 / 打开 / 导入后：把当前场景的存档签名记为新的已保存签名，并清掉脏提示。</summary>
+    /// <summary>保存成功（显式 / 自动）或新建 / 打开 / 导入后：把当前场景的只读存档签名记为新的已保存签名，并清掉脏提示。</summary>
     private void MarkClean()
     {
         _dirty = false;
-        _cleanSignature = SceneJson.Save(_scene);
+        _cleanSignature = TrySaveSignature() ?? string.Empty;
     }
 
     /// <summary>
     /// 窗口失焦时自动保存：失败只在状态栏提示，不弹窗、不阻塞。
-    /// 自动保存只更新已保存签名、标干净，<b>不重置撤销历史</b>（只有显式保存与新建 / 打开 / 导入才重置基线）。
+    /// 自动保存只更新已保存签名、标干净并在历史里标保存点，<b>不重置撤销历史</b>（与显式保存一致，A11）。
     /// </summary>
     internal void AutoSaveOnLostFocus()
     {
@@ -807,7 +808,8 @@ public sealed partial class MainPage : Page
             var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
             _currentProjectName = info.Name;
             UpdateProjectTitle();
-            MarkClean();   // 失焦自动保存成功：只更新已保存签名、标干净；撤销历史保留（不调用 ResetHistoryBaseline）
+            MarkClean();               // 只更新已保存签名、标干净；历史保留
+            MarkHistorySavePoint();    // 在历史里标出保存点（不 ResetHistoryBaseline）
             _statusExtra = $"已自动保存（{info.ModifiedText}）";
         }
         catch (Exception ex)
@@ -819,7 +821,7 @@ public sealed partial class MainPage : Page
 
     /// <summary>
     /// 顶栏保存 / 关窗确认里的「保存」（显式保存）：成功返回 true。
-    /// 显式保存（保存当前项目 / 保存为新项目）建立新基线并清空撤销历史；新建 / 打开 / 导入同样重置基线。
+    /// 显式保存与自动保存口径一致：更新已保存签名并在现有历史里标保存点（保留撤销历史）；只有新建 / 打开 / 导入才重置基线。
     /// </summary>
     internal async Task<bool> TrySaveAsync()
     {
@@ -834,7 +836,7 @@ public sealed partial class MainPage : Page
                 _currentProjectName = created.Name;
                 UpdateProjectTitle();
                 MarkClean();
-                ResetHistoryBaseline();   // 显式保存（保存为新项目）：建立新基线，清空历史
+                MarkHistorySavePoint();
                 _statusExtra = $"已保存为新项目「{name}」";
             }
             catch (Exception ex)
@@ -853,7 +855,7 @@ public sealed partial class MainPage : Page
             _currentProjectName = info.Name;
             UpdateProjectTitle();
             MarkClean();
-            ResetHistoryBaseline();   // 显式保存成功：建立新基线，清空历史（保存后 Ctrl+Z 提示没有可撤销的操作）
+            MarkHistorySavePoint();
             _statusExtra = $"已保存项目「{info.Name}」（{info.ModifiedText}）";
         }
         catch (Exception ex)
@@ -1076,17 +1078,20 @@ public sealed partial class MainPage : Page
         });
     }
 
-    private void Refresh(bool full)
+    private void Refresh(bool full, bool realignClamps = true)
     {
         if (!_ready) return;
         if (full) _refreshQueued = false;   // 同步全量刷新后不必再跑排队的增量刷新
         try
         {
-            // 已拧紧的螺丝先对齐到最近孔位（装配 / 读档 / 换型号之后都要重新对孔）。
-            if (!_clampRotating) RealignFixedClamps();
+            // 已拧紧的螺丝先对齐到最近孔位（装配 / 读档 / 换型号之后都要重新对孔）；撤销 / 重做跳过对孔以免改写还原状态。
+            if (realignClamps && !_clampRotating) RealignFixedClamps();
 
             // 装配解析先行：零件树 → 世界位姿，并挑出「已装到接杆上」的光学件。
             _resolved = AssemblyResolver.Resolve(_scene);
+            // 实体拖动中：用本帧最新解析结果更新松手落点处的装配候选（每帧最多一次，不随指针事件重复 Resolve）。
+            if (_mode == DragMode.Entity && _pressMoved && _dragId is not null)
+                UpdateAttachCandidate(_dragDropWorld);
             var traced = _resolved.TraceScene;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -1174,6 +1179,7 @@ public sealed partial class MainPage : Page
         _pressMoved = false;
         _pressWasEmpty = false;
         _lockAxis = null;
+        _dragDropWorld = default;
         Viewport.CapturePointer(e.Pointer);
 
         if (p.Properties.IsRightButtonPressed || p.Properties.IsMiddleButtonPressed)
@@ -1182,7 +1188,9 @@ public sealed partial class MainPage : Page
             if (p.Properties.IsRightButtonPressed && PickAt(p.Position) is { } rightTag)
             {
                 var (rightId, rightRole) = SplitPickTag(rightTag);
-                if (rightRole is not null && rightId is not null && _scene.FindPart(rightId) is { } rightPart)
+                // 先查调节表：像可动座 #cell 这种带 # 但无调节角色的标签不按螺丝处理（B11）
+                if (rightRole is not null && rightId is not null && _scene.FindPart(rightId) is { } rightPart &&
+                    PartAdjustments.TryGet(rightPart, rightRole, out _))
                 {
                     _mode = DragMode.None;
                     Select(rightPart.Id);
@@ -1209,9 +1217,11 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        // 点微调螺丝 / 锁紧环 / 滑环（拾取标签形如 零件id#角色）：拧动它，不进入拖拽态。
+        // 点微调螺丝 / 锁紧环 / 滑环（拾取标签形如 零件id#角色，且角色在调节表里）：拧动它，不进入拖拽态。
+        // 非调节角色（如可动座 #cell）落到下面按普通零件拖动装配体（B11）。
         var (hitId, role) = SplitPickTag(hit);
-        if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable)
+        if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable &&
+            PartAdjustments.TryGet(adjustable, role, out _))
         {
             // 按住不动 = 连续拧（0.4 秒后连发）；按住上下拖 = 跟手拧（上 +、下 −）。
             _mode = DragMode.Adjust;
@@ -1269,6 +1279,8 @@ public sealed partial class MainPage : Page
         _dragStartPos = isPart
             ? _scene.FindPart(targetId)?.Pos ?? Vector3.Zero
             : _scene.FindById(targetId)?.Pos ?? Vector3.Zero;
+        // A8：落点初值取拖动起点（XY 台面坐标）；移动中每帧更新，松手时按最终落点重新判定装配候选。
+        _dragDropWorld = new Vector3(_dragStartPos.X, _dragStartPos.Y, 0f);
         // 同轴组：记下组内其它装配体根的起点位置（拖动时一起平移，保持相对位置）
         _dragGroupStarts.Clear();
         if (isPart && CoaxialGroup.IsLinked(_scene, targetId) && CoaxialGroup.GroupIdOf(_scene, targetId) is { } dragGroupId)
@@ -1298,7 +1310,7 @@ public sealed partial class MainPage : Page
             {
                 var clamp = _scene.FindPart(_dragId);
                 if (clamp is null) break;
-                var state = AssemblyResolver.Resolve(_scene).Part(clamp.Id);
+                var state = (_resolved ?? AssemblyResolver.Resolve(_scene)).Part(clamp.Id);
                 if (state is null) break;
                 var hitP = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y,
                     (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
@@ -1309,11 +1321,8 @@ public sealed partial class MainPage : Page
                 clamp.Params.Set("angle", ang);   // 压块长臂跟着指针绕轴线转
                 _statusExtra = $"压块转角 {ang:0}°（松开后可把螺丝沿槽拖到孔位再拧入）";
                 MarkDirty();
-                if (angleChanged)
-                {
-                    _gestureChanged = true;
-                    CommitChange(_gestureKey);   // 同一段转动用同一 key：只替换栈顶，整段转动 = 一步
-                }
+                // A8：拖动途中不做全量快照（不压历史栈），只记「改过」；松手时统一 Resolve 并压入一步。
+                if (angleChanged) _gestureChanged = true;
                 RequestRefresh();
                 break;
             }
@@ -1330,7 +1339,7 @@ public sealed partial class MainPage : Page
                     UpdateStatus();
                     break;
                 }
-                var state = AssemblyResolver.Resolve(_scene).Part(clamp.Id);
+                var state = (_resolved ?? AssemblyResolver.Resolve(_scene)).Part(clamp.Id);
                 if (state is null) break;
                 var hitP = CameraMath.ScreenToPlane(_camera, (float)p.X, (float)p.Y,
                     (float)Viewport.ActualWidth, (float)Viewport.ActualHeight, 0f);
@@ -1342,11 +1351,7 @@ public sealed partial class MainPage : Page
                 screw.Params.Set("screwR", r);
                 _statusExtra = $"螺丝沿槽滑到 r = {r:0.0} mm";
                 MarkDirty();
-                if (radiusChanged)
-                {
-                    _gestureChanged = true;
-                    CommitChange(_gestureKey);   // 整段滑动 = 一步
-                }
+                if (radiusChanged) _gestureChanged = true;   // A8：途中不压栈，松手统一记一步
                 RequestRefresh();
                 break;
             }
@@ -1404,13 +1409,13 @@ public sealed partial class MainPage : Page
                     if (el.Pos != nextPos) { el.Pos = nextPos; positionChanged = true; }
                 }
 
-                RealignFixedClamps();
-                UpdateAttachCandidate(new Vector3((float)nx, (float)ny, 0f));
-                MarkDirty();
+                // A8：移动途中不 Realign / 不 Resolve / 不快照；对孔与装配候选都在每帧 Refresh(false) 里做一次，
+                // 这里只存落点与脏提示。整段拖动在松手时统一压入一步。
+                _dragDropWorld = new Vector3((float)nx, (float)ny, 0f);
                 if (positionChanged)
                 {
                     _gestureChanged = true;
-                    CommitChange(_gestureKey);   // 整段拖动用同一 key：不断替换栈顶，松手时再压入附带装配后的终态
+                    MarkDirty();
                 }
                 RequestRefresh();
                 break;
@@ -1451,7 +1456,11 @@ public sealed partial class MainPage : Page
     private void Viewport_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         StopAdjustHold();
-        if (_mode == DragMode.None) return;
+        if (_mode == DragMode.None)
+        {
+            Viewport.ReleasePointerCapture(e.Pointer);
+            return;
+        }
         var p = e.GetCurrentPoint(Viewport).Position;
 
         if (_mode == DragMode.ClampRotate)
@@ -1470,7 +1479,7 @@ public sealed partial class MainPage : Page
                 _statusExtra = "已转动压块";
                 UpdateStatus();
             }
-            if (_gestureChanged) CommitChange(_gestureKey);   // 松手后的终态（可能已按孔位重新对齐）压入同一步
+            if (_gestureChanged) CommitChange();   // A8：松手统一记一步（终态已解析、对孔完毕）
             _gestureKey = null;
             _gestureChanged = false;
             return;
@@ -1494,7 +1503,7 @@ public sealed partial class MainPage : Page
             else
             {
                 Refresh(true);
-                if (_gestureChanged) CommitChange(_gestureKey);   // 停在新槽位：整段滑动只算一步
+                if (_gestureChanged) CommitChange();   // A8：停在新槽位，整段滑动只记一步
             }
             _gestureKey = null;
             _gestureChanged = false;
@@ -1504,14 +1513,17 @@ public sealed partial class MainPage : Page
         if (_mode == DragMode.Entity && _pressMoved)
         {
             bool attached = false;
+            // A8：装配候选以松手这一刻为准——用最终落点与最新解析结果重算，不依赖最后一份排队刷新是否已执行。
+            _resolved = AssemblyResolver.Resolve(_scene);
+            UpdateAttachCandidate(_dragDropWorld);
             if (_attachCandidateId is not null) attached = TryAttach();
-            MarkDirty();
             _attachCandidateId = null;
+            if (_gestureChanged || attached) MarkDirty();
             Refresh(true);
             if (string.IsNullOrEmpty(_statusExtra)) _statusExtra = "已移动";
             UpdateStatus();
-            // 拖动中每次真实移动已用同一 key 替换栈顶；这里把松手时可能发生的附带装配压成同一个终态。
-            if (_gestureChanged || attached) CommitChange(_gestureKey);
+            // A8：途中零快照；松手 Refresh(true) 已解析 + 对孔，这里压入唯一一步终态（没动过位置也不记空步）。
+            if (_gestureChanged || attached) CommitChange();
         }
         else if (_pressWasEmpty && !_pressMoved)
         {
@@ -1591,9 +1603,37 @@ public sealed partial class MainPage : Page
 
     // ── 键盘 ────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// 焦点是否在文本输入控件内（含 NumberBox / 可编辑 ComboBox 的内部 TextBox）。
+    /// 必须沿可视树向上查祖先：RootGrid 的 KeyDown 监听用了 handledEventsToo=true，控件自己处理完 Ctrl+Z / Delete
+    /// 后事件仍会冒泡到这里；只按焦点元素自身的类型判断，或用过时的无参 GetFocusedElement()，都会误判成非输入态
+    /// 从而再跑一次场景撤销 / 删除（A10 实机验证抓到的问题）。
+    /// </summary>
+    private bool IsTextEntryFocused(out bool isCombo)
+    {
+        isCombo = false;
+        object? raw = null;
+        try { raw = FocusManager.GetFocusedElement(RootGrid.XamlRoot); } catch { }
+        raw ??= FocusManager.GetFocusedElement();
+        if (raw is not DependencyObject obj) return false;
+
+        for (int i = 0; obj is not null && i < 32; i++)
+        {
+            if (obj is TextBox or NumberBox or PasswordBox or AutoSuggestBox or RichEditBox) return true;
+            if (obj is ComboBox combo)
+            {
+                isCombo = true;
+                if (combo.IsEditable) return true;
+            }
+            try { obj = VisualTreeHelper.GetParent(obj); }
+            catch { break; }   // 非视觉 DependencyObject（如 TextElement）不能再沿视觉树向上走
+        }
+        return false;
+    }
+
     private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var focused = FocusManager.GetFocusedElement() as FrameworkElement;
+        bool textEntry = IsTextEntryFocused(out bool comboFocused);
         bool shift = IsModifierDown(VirtualKey.Shift);
         bool alt = IsModifierDown(VirtualKey.Menu);
         bool ctrl = IsModifierDown(VirtualKey.Control);
@@ -1604,8 +1644,6 @@ public sealed partial class MainPage : Page
         // 直接返回、不标记 Handled，把 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 留给控件默认的文本撤销 / 重做。
         if (ctrl && (e.Key == VirtualKey.Z || e.Key == VirtualKey.Y))
         {
-            bool textEntry = focused is TextBox or NumberBox or PasswordBox or AutoSuggestBox
-                || (focused is ComboBox combo && combo.IsEditable);
             if (!textEntry)
             {
                 if (PortalOverlay.Visibility != Visibility.Visible)
@@ -1617,7 +1655,7 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        if (focused is TextBox or ComboBox or NumberBox or PasswordBox or AutoSuggestBox) return;
+        if (textEntry || comboFocused) return;
 
         if (ctrl)
         {

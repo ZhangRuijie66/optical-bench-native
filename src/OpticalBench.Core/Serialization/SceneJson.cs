@@ -26,14 +26,14 @@ public static class SceneJson
     /// 导出存档。格式与网站兼容：顶层 app/version/elements，元件参数平铺；
     /// 新模型额外写出 <c>parts</c> 数组（零件）与元件的 <c>mountId</c>（装在哪个镜架上）。
     /// <para>
-    /// 场景里有零件时，会先把零件装配体回写成旧的元件结构件字段（mount / post / holder / stage /
+    /// 场景里有零件时，写出 JSON 中附上旧的元件结构件字段（mount / post / holder / stage /
     /// postSlide / 压块三件套），这样网站版读同一份存档仍然能画出整套结构件。
+    /// 本方法只读、不改活场景：派生的旧字段只叠加在导出副本上（A7），因此也可直接用作脏判定签名。
     /// </para>
     /// </summary>
     public static string Save(Scene scene)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        LegacyAssembly.WriteBackLegacyParams(scene);
 
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
@@ -105,8 +105,11 @@ public static class SceneJson
                 writer.WriteBoolean("faceBase", el.FaceBase);
                 if (el.MountPartId is not null) writer.WriteString("mountId", el.MountPartId);
 
-                // 结构件与参数平铺到顶层，与网站读档兼容
-                foreach (var kv in el.Params.ToDictionary())
+                // 结构件与参数平铺到顶层，与网站读档兼容；派生旧参数叠加在副本上，不改 el.Params
+                var values = el.Params.ToDictionary();
+                foreach (var kv in LegacyAssembly.LegacyParamsFor(scene, el))
+                    values[kv.Key] = kv.Value;
+                foreach (var kv in values)
                 {
                     if (CoreKeys.Contains(kv.Key) || kv.Key.StartsWith("_", StringComparison.Ordinal)) continue;
                     switch (kv.Value)

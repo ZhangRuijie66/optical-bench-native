@@ -109,60 +109,73 @@ public static class LegacyAssembly
     }
 
     /// <summary>
+    /// 只读计算某个光学件对应的旧模型元件参数（不写入活场景）。键按固定顺序给出，
+    /// 与 <see cref="WriteBackLegacyParams"/> 的回写顺序完全一致；没有可回写的零件时返回空列表。
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, object>> LegacyParamsFor(Scene scene, OpticalElement el)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(el);
+        if (scene.Parts.Count == 0) return [];
+
+        var list = new List<KeyValuePair<string, object>>();
+        var mount = el.MountPartId is null ? null : scene.FindPart(el.MountPartId);
+        if (mount is null) return list;
+
+        void Add(string key, object value) => list.Add(new KeyValuePair<string, object>(key, value));
+
+        Add("mount", LegacyMountString(mount.ModelKey));
+        if (MountSpecs.TryGet(mount.ModelKey, out var spec) && spec.Style == "tube")
+            Add("tube", mount.ModelKey);
+
+        var post = mount.ParentId is null ? null : scene.FindPart(mount.ParentId);
+        if (post is not null)
+        {
+            Add("post", post.ModelKey + "/M");
+            Add("postSlide", post.GetDouble("slide", 0d));
+        }
+
+        var holder = post?.ParentId is null ? null : scene.FindPart(post.ParentId);
+        if (holder is not null) Add("holder", holder.ModelKey + "/M");
+
+        var root = holder?.ParentId is null ? null : scene.FindPart(holder.ParentId);
+        string stage = root?.ModelKey switch
+        {
+            "DT12XY" => "xy2",
+            "RP005" => "er1",
+            _ => "none",
+        };
+        Add("stage", stage);
+
+        string clampParent = root?.Id ?? holder?.Id ?? string.Empty;
+        var clamp = scene.Parts.FirstOrDefault(p =>
+            p.Kind == PartKind.Clamp &&
+            string.Equals(p.ParentId, clampParent, StringComparison.Ordinal));
+        if (clamp is not null)
+        {
+            Add("forkAngle", clamp.GetDouble("angle", ForkClamp.DefaultForkAngle));
+            var screw = scene.Parts.FirstOrDefault(p =>
+                p.Kind == PartKind.Screw &&
+                string.Equals(p.ParentId, clamp.Id, StringComparison.Ordinal));
+            if (screw is not null)
+            {
+                Add("screwR", screw.GetDouble("screwR", ForkClamp.DefaultScrewR));
+                Add("forkFixed", screw.GetBool("fixed", false));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
     /// 把零件装配体回写成旧模型的元件参数（存档兼容用）：网站版读档时仍然能画出整套结构件。
     /// 没有零件的场景不动。
     /// </summary>
     public static void WriteBackLegacyParams(Scene scene)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        if (scene.Parts.Count == 0) return;
-
         foreach (var el in scene.Elements)
-        {
-            var mount = el.MountPartId is null ? null : scene.FindPart(el.MountPartId);
-            if (mount is null) continue;
-
-            el.Params.Set("mount", LegacyMountString(mount.ModelKey));
-            if (MountSpecs.TryGet(mount.ModelKey, out var spec) && spec.Style == "tube")
-                el.Params.Set("tube", mount.ModelKey);
-
-            var post = mount.ParentId is null ? null : scene.FindPart(mount.ParentId);
-            if (post is not null)
-            {
-                el.Params.Set("post", post.ModelKey + "/M");
-                el.Params.Set("postSlide", post.GetDouble("slide", 0d));
-            }
-
-            var holder = post?.ParentId is null ? null : scene.FindPart(post.ParentId);
-            if (holder is not null) el.Params.Set("holder", holder.ModelKey + "/M");
-
-            var root = holder?.ParentId is null ? null : scene.FindPart(holder.ParentId);
-            string stage = root?.ModelKey switch
-            {
-                "DT12XY" => "xy2",
-                "RP005" => "er1",
-                _ => "none",
-            };
-            el.Params.Set("stage", stage);
-
-            // 压块三件套：挂在装配体根（底座或套筒）上的压块 + 它的螺丝
-            string clampParent = root?.Id ?? holder?.Id ?? string.Empty;
-            var clamp = scene.Parts.FirstOrDefault(p =>
-                p.Kind == PartKind.Clamp &&
-                string.Equals(p.ParentId, clampParent, StringComparison.Ordinal));
-            if (clamp is not null)
-            {
-                el.Params.Set("forkAngle", clamp.GetDouble("angle", ForkClamp.DefaultForkAngle));
-                var screw = scene.Parts.FirstOrDefault(p =>
-                    p.Kind == PartKind.Screw &&
-                    string.Equals(p.ParentId, clamp.Id, StringComparison.Ordinal));
-                if (screw is not null)
-                {
-                    el.Params.Set("screwR", screw.GetDouble("screwR", ForkClamp.DefaultScrewR));
-                    el.Params.Set("forkFixed", screw.GetBool("fixed", false));
-                }
-            }
-        }
+            foreach (var kv in LegacyParamsFor(scene, el))
+                el.Params.SetValue(kv.Key, kv.Value);
     }
 
     /// <summary>镜架型号 → 旧模型的安装方式字符串。</summary>

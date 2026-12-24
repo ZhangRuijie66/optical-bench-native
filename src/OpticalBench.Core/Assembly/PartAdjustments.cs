@@ -233,6 +233,21 @@ public static class PartAdjustments
         foreach (var def in For(part)) Set(part, def, def.Default);
     }
 
+    /// <summary>
+    /// 换型号时清掉指定旧型号拥有的调节参数键（B10）：不区分新旧是否同名（如五轴 Z 与套管调焦共用
+    /// <c>adjAxial</c>），旧型号的调节量一律不带进新型号；新模型未设置的参数自动回到出厂默认值。
+    /// 返回实际删掉的参数键个数。
+    /// </summary>
+    public static int ClearAdjustments(Part part, string oldModelKey)
+    {
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(oldModelKey);
+        int removed = 0;
+        foreach (var def in For(part.Kind, oldModelKey))
+            if (part.Params.Remove(def.ParamKey)) removed++;
+        return removed;
+    }
+
     /// <summary>这个零件上有没有任何螺丝被拧过（非出厂值）。</summary>
     public static bool IsModified(Part part)
     {

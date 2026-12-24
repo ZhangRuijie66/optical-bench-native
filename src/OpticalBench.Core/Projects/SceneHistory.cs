@@ -7,9 +7,10 @@ namespace OpticalBench.Core.Projects;
 /// <para>
 /// 用法约定：
 /// <list type="bullet">
-/// <item><see cref="Push(Scene, string?)"/> 把<b>当前</b>场景记为一个新状态。打开 / 新建 / 保存项目后先
-/// <see cref="Clear"/> 再 <c>Push(scene)</c>（不带 key）建立基线；之后每次会改动场景的操作完成后
-/// <c>Push(scene)</c> 记一步。</item>
+/// <item><see cref="Push(Scene, string?)"/> 把<b>当前</b>场景记为一个新状态。打开 / 新建 / 导入项目后先
+/// <see cref="Clear"/> 再 <c>Push(scene)</c>（不带 key）并用 <see cref="MarkSavePoint"/> 标保存点建立基线；
+/// 之后每次会改动场景的操作完成后 <c>Push(scene)</c> 记一步。显式保存与自动保存都只在现有历史里
+/// <see cref="MarkSavePoint"/>，<b>不清空</b>历史（A11）。</item>
 /// <item>连续拖动 / 滑块 / 滚轮微调：每次变化后都带同一个非空 <c>coalesceKey</c> 调用 <see cref="Push"/>，
 /// 只有第一次追加状态，后面的同 key Push 只替换栈顶那一个状态——整段拖动只占一步。</item>
 /// <item><see cref="Undo(Scene)"/> 指针后退一格，把那个状态<b>就地</b>还原进同一个 <see cref="Scene"/> 实例；
@@ -35,6 +36,7 @@ public sealed class SceneHistory
     private readonly List<string> _snapshots = new();
     private int _index = -1;
     private string? _lastCoalesceKey;
+    private int _savePointIndex = -1;
 
     /// <summary>新建历史栈。<paramref name="capacity"/> 是最多保留的状态份数（含基线），至少为 1，默认 100。</summary>
     public SceneHistory(int capacity = DefaultCapacity)
@@ -56,6 +58,17 @@ public sealed class SceneHistory
     /// <summary>还能不能重做（当前位置之后还有状态，即存在 redo 尾巴）。</summary>
     public bool CanRedo => _index >= 0 && _index < _snapshots.Count - 1;
 
+    /// <summary>是否标过保存点（显式 / 自动保存、新建 / 打开基线）。</summary>
+    public bool HasSavePoint => _savePointIndex >= 0 && _savePointIndex < _snapshots.Count;
+
+    /// <summary>当前指针是否正好停在保存点上（A11：显式与自动保存共用同一标记，统一撤销语义）。</summary>
+    public bool IsAtSavePoint => HasSavePoint && _index == _savePointIndex;
+
+    /// <summary>
+    /// 把当前状态标为保存点，<b>不清空</b>历史：保存后仍可撤销回保存前的操作，保存点本身可重做回来。
+    /// </summary>
+    public void MarkSavePoint() => _savePointIndex = _index;
+
     /// <summary>
     /// 把<b>当前</b>场景记为一个新状态（只读快照，不修改场景）。
     /// <para>
@@ -73,13 +86,17 @@ public sealed class SceneHistory
         // 先取快照（只读）；即使序列化抛异常，历史栈也保持原样。
         string snapshot = SceneSnapshot.Capture(scene);
 
-        // 新分支：当前位置之后的 redo 尾巴不再可达。
+        // 新分支：当前位置之后的 redo 尾巴不再可达；若保存点在被丢弃的尾巴里，标记一并失效（磁盘文件不受影响）。
         if (_index < _snapshots.Count - 1)
+        {
             _snapshots.RemoveRange(_index + 1, _snapshots.Count - _index - 1);
+            if (_savePointIndex > _index) _savePointIndex = -1;
+        }
 
         if (key is not null && _index >= 0 && string.Equals(key, _lastCoalesceKey, StringComparison.Ordinal))
         {
-            // 连续同 key：只替换上一个状态（栈顶），不增加步数。
+            // 连续同 key：只替换上一个状态（栈顶），不增加步数；若替换的正是保存点，内容已偏离原保存点，清掉标记。
+            if (_index == _savePointIndex) _savePointIndex = -1;
             _snapshots[_index] = snapshot;
         }
         else
@@ -93,6 +110,7 @@ public sealed class SceneHistory
                 int drop = _snapshots.Count - Capacity;
                 _snapshots.RemoveRange(0, drop);
                 _index -= drop;
+                if (_savePointIndex >= 0) _savePointIndex = Math.Max(-1, _savePointIndex - drop);
             }
         }
 
@@ -132,12 +150,13 @@ public sealed class SceneHistory
         return true;
     }
 
-    /// <summary>清空全部历史（保存 / 打开 / 新建项目后调用）。不修改场景。</summary>
+    /// <summary>清空全部历史（打开 / 新建项目后调用；保存不再清空历史，用 <see cref="MarkSavePoint"/>）。不修改场景。</summary>
     public void Clear()
     {
         _snapshots.Clear();
         _index = -1;
         _lastCoalesceKey = null;
+        _savePointIndex = -1;
     }
 
     /// <summary>把解码好的快照内容就地装回场景：保留 Elements / Parts 两个列表对象本身，只替换元素。</summary>

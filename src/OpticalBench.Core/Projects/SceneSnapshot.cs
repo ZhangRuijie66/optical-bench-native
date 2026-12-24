@@ -12,9 +12,9 @@ internal sealed record SceneSnapshotData(List<OpticalElement> Elements, List<Par
 /// 撤销历史专用的场景快照编解码器（内部实现，不对外公开）。
 /// <para>
 /// <b>为什么不用 <see cref="Serialization.SceneJson"/>：</b>存档格式面向「与网站互通」，不是逐位快照——
-/// <see cref="Serialization.SceneJson.Save"/> 会先把零件装配体回写成旧模型的元件参数（<b>会改活场景</b>），
-/// 并且写出时跳过 <c>_</c> 开头的参数、把 <c>int</c> 参数读回来变成 <c>double</c>；读档还会按 schema 补默认、
-/// 跳过未知类型、拆掉一架多件、断开 parent 环。用来做撤销会把用户没做过的改动带进历史。
+/// <see cref="Serialization.SceneJson.Save"/> 写出时跳过 <c>_</c> 开头的参数、把旧模型结构件字段叠加进 JSON
+/// 而非保留元件内存参数原值，读档还会按 schema 补默认、跳过未知类型、拆掉一架多件、断开 parent 环。
+/// 用来做撤销会把用户没做过的改动带进历史。
 /// </para>
 /// <para>
 /// 本编解码器用 <see cref="BinaryWriter"/> 做一次「字段齐全、类型齐全」的二进制序列化，再编码成 Base64 字符串保存：

@@ -651,10 +651,10 @@ public static class AssemblyResolver
 
     // ── 高度调整（接杆在支架里滑动） ────────────────────────────────────────
 
-    /// <summary>接杆的「插入深度 → 光学件高度」换算所需的中间量。</summary>
+    /// <summary>接杆的「插入深度 → 光学件高度」换算所需的中间量。ZOffset 是滑环调焦 / 五轴可动座偏移带来的光学件竖直增量。</summary>
     private readonly record struct HeightLink(
         Part Post, string MountId, string OpticId, double HolderBottom, double Support, double Bottom,
-        double SlideMin, double SlideMax);
+        double ZOffset, double SlideMin, double SlideMax);
 
     private static List<HeightLink> CollectHeightLinks(Scene scene, ResolvedScene resolved)
     {
@@ -676,15 +676,21 @@ public static class AssemblyResolver
             double support = postState.TopZ - postState.BottomZ;      // E = L − 1
             double holderBottom = postState.BottomZ - postState.Slide;
 
+            // 光学件实际世界 Z 与「标称插深公式（不含偏移项）」的差，对 slide 线性不变：
+            // 五轴 Y 平移（含俯仰/滚转投影后的竖直分量）与套管滑环调焦都走这里计入，不再让「已对齐」差一截。
+            double nominalAtCurrentSlide = holderBottom + postState.Slide + support - bottom;
+            double opticWorldZ = MountedOpticPos(mount, mountState).Z;
+            double zOffset = opticWorldZ - nominalAtCurrentSlide;
+
             links.Add(new HeightLink(post, mount.Id, mountState.OpticId,
-                holderBottom, support, bottom,
+                holderBottom, support, bottom, zOffset,
                 postState.SlideMin, postState.SlideMax));
         }
         return links;
     }
 
     private static double HeightFromSlide(HeightLink link, double slide) =>
-        link.HolderBottom + slide + link.Support - link.Bottom;
+        link.HolderBottom + slide + link.Support - link.Bottom + link.ZOffset;
 
     /// <summary>
     /// 把所有「接杆 + 镜架 + 光学件」装配体对齐到同一条光轴高度（预设与旧存档用，口径同网站 alignHeights）：
@@ -708,7 +714,7 @@ public static class AssemblyResolver
 
         foreach (var link in links)
         {
-            double slide = Math.Clamp(target + link.Bottom - link.Support - link.HolderBottom,
+            double slide = Math.Clamp(target - link.ZOffset + link.Bottom - link.Support - link.HolderBottom,
                 link.SlideMin, link.SlideMax);
             link.Post.Params.Set("slide", slide);
         }
@@ -744,7 +750,7 @@ public static class AssemblyResolver
             .FirstOrDefault(l => string.Equals(l.Post.Id, post.Id, StringComparison.Ordinal));
         if (link.Post is null) return element.Pos.Z;
 
-        double slide = Math.Clamp(targetZ + link.Bottom - link.Support - link.HolderBottom,
+        double slide = Math.Clamp(targetZ - link.ZOffset + link.Bottom - link.Support - link.HolderBottom,
             link.SlideMin, link.SlideMax);
         link.Post.Params.Set("slide", slide);
         return HeightFromSlide(link, slide);

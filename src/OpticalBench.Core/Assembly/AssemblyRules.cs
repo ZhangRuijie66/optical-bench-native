@@ -211,6 +211,71 @@ public static class AssemblyRules
         element.MountPartId = null;
     }
 
+    /// <summary>
+    /// 换型号守卫（B10）：模拟 <paramref name="part"/> 换成 <paramref name="nextModelKey"/> 后，
+    /// 当前光学件、父零件（含能否独立摆放）、全部子零件的关系是否仍合法。只读，不改 <paramref name="part"/>。
+    /// </summary>
+    public static bool ValidateModelChange(Scene scene, Part part, string nextModelKey, out string? reason)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(part);
+        ArgumentNullException.ThrowIfNull(nextModelKey);
+
+        if (string.Equals(part.ModelKey, nextModelKey, StringComparison.Ordinal))
+        {
+            reason = null;
+            return true;
+        }
+        if (!PartLibrary.TryGet(nextModelKey, out _))
+        {
+            reason = $"未知的零件型号：{nextModelKey}";
+            return false;
+        }
+
+        // 用临时型号做判定（CanAttach / IsInsertPart 读 part.ModelKey），finally 里原样还原，不泄漏改动。
+        string oldKey = part.ModelKey;
+        part.ModelKey = nextModelKey;
+        try
+        {
+            if (part.Kind == PartKind.Mount && scene.OpticIn(part.Id) is { } optic &&
+                MountSpecs.TryGet(nextModelKey, out var spec) && !MountSpecs.Accepts(spec, optic))
+            {
+                reason = MountSpecs.RejectReason(spec, optic) ?? "这个镜架装不下当前光学件";
+                return false;
+            }
+
+            if (part.ParentId is not null)
+            {
+                var parent = scene.FindPart(part.ParentId);
+                if (parent is null)
+                {
+                    reason = "当前的父零件不存在，不能换型号";
+                    return false;
+                }
+                if (!CanAttach(scene, part, parent, out reason)) return false;
+            }
+            else if (!CanStandAlone(part))
+            {
+                reason = IsInsertPart(part)
+                    ? InsertHostReason(part) + "（不能单独摆在桌面）"
+                    : "这个型号不能单独摆在桌面";
+                return false;
+            }
+
+            foreach (var child in scene.ChildrenOf(part.Id))
+            {
+                if (!CanAttach(scene, child, part, out reason)) return false;
+            }
+
+            reason = null;
+            return true;
+        }
+        finally
+        {
+            part.ModelKey = oldKey;
+        }
+    }
+
     /// <summary>零件种类的中文名（提示语用）。</summary>
     public static string KindLabel(PartKind kind) => kind switch
     {

@@ -284,9 +284,9 @@ public sealed partial class MainPage
         var table = _scene.Table;
         PropsHost.Children.Add(GroupHeader("平台底板"));
         AddNumber(PropsHost, "宽 X", table.SizeX, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
-            v => ApplyTableSize(v, _scene.Table.SizeY));
+            (v, key) => ApplyTableSize(v, _scene.Table.SizeY, key));
         AddNumber(PropsHost, "深 Y", table.SizeY, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
-            v => ApplyTableSize(_scene.Table.SizeX, v));
+            (v, key) => ApplyTableSize(_scene.Table.SizeX, v, key));
 
         var presets = new (string Label, double W, double H)[]
         {
@@ -318,7 +318,7 @@ public sealed partial class MainPage
     }
 
     /// <summary>改平台底板长宽：更新规格 → 挪回越界散件 → 全量刷新 → 相机适应。</summary>
-    private void ApplyTableSize(double w, double h)
+    private void ApplyTableSize(double w, double h, string? coalesceKey = null)
     {
         var old = _scene.Table;
         var next = old.WithSize(w, h);
@@ -339,7 +339,7 @@ public sealed partial class MainPage
         Refresh(true);
         FitView();
         UpdateStatus();
-        CommitChange();
+        CommitChange(coalesceKey);
     }
 
     private void BuildPartProps(Part part)
@@ -349,6 +349,7 @@ public sealed partial class MainPage
 
         PropsHost.Children.Add(GroupHeader("名称"));
         var nameBox = new TextBox { Text = part.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        AutomationProperties.SetAutomationId(nameBox, "NameBox");
         // 同一输入会话（获得焦点到失焦）同 key：逐字输入只替换栈顶，整次改名 = 一步。
         string? nameEditKey = null;
         nameBox.GotFocus += (_, _) => nameEditKey = NewGestureKey($"name:part:{part.Id}");
@@ -393,7 +394,7 @@ public sealed partial class MainPage
         if (part.ParentId is null)
         {
             PropsHost.Children.Add(GroupHeader("桌面位置"));
-            AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
+            AddNumber(PropsHost, "X", part.Pos.X, "mm", 1, -TableHalfX, TableHalfX, (v, key) =>
             {
                 double d = v - part.Pos.X;
                 double ddx = d, ddy = 0d;
@@ -406,9 +407,9 @@ public sealed partial class MainPage
                 if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
-            AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
+            AddNumber(PropsHost, "Y", part.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, (v, key) =>
             {
                 double d = v - part.Pos.Y;
                 double ddx = 0d, ddy = d;
@@ -421,7 +422,7 @@ public sealed partial class MainPage
                 if (part.ParentId is null) ShiftCoaxialGroupPeers(part.Id, ddx, ddy);
                 RealignFixedClamps();
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
         }
 
@@ -430,12 +431,12 @@ public sealed partial class MainPage
         {
             PropsHost.Children.Add(GroupHeader("高度"));
             bool locked = AssemblyResolver.IsPostLocked(_scene, part.Id);
-            AddNumber(PropsHost, "插入深度", state.Slide, "mm", 1, state.SlideMin, state.SlideMax, v =>
+            AddNumber(PropsHost, "插入深度", state.Slide, "mm", 1, state.SlideMin, state.SlideMax, (v, key) =>
             {
                 if (locked) return;
                 CoaxialAxis.SetPostSlide(_scene, _resolved!, part.Id, v);   // 同轴的同伴一起动
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
             NoteLine(locked
                 ? "支架的锁紧螺丝拧着：先松开才能调高度"
@@ -445,22 +446,22 @@ public sealed partial class MainPage
         if (part.Kind == PartKind.Mount && state is not null && state.OpticId is null)
         {
             PropsHost.Children.Add(GroupHeader("朝向"));
-            AddNumber(PropsHost, "方位角", part.GetDouble("yaw", 0d), "°", 1, null, null, v =>
+            AddNumber(PropsHost, "方位角", part.GetDouble("yaw", 0d), "°", 1, null, null, (v, key) =>
             {
                 part.Params.Set("yaw", v);
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
         }
 
         if (part.Kind == PartKind.Clamp)
         {
             PropsHost.Children.Add(GroupHeader("压块"));
-            AddNumber(PropsHost, "转角", part.GetDouble("angle", ForkClamp.DefaultForkAngle), "°", 1, null, null, v =>
+            AddNumber(PropsHost, "转角", part.GetDouble("angle", ForkClamp.DefaultForkAngle), "°", 1, null, null, (v, key) =>
             {
                 part.Params.Set("angle", v);
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
         }
 
@@ -591,13 +592,13 @@ public sealed partial class MainPage
         PropsHost.Children.Add(GroupHeader("笼式链"));
         NoteLine($"{chain.Count} 块笼板串在同一条光轴上：4 根笼杆穿过全部笼板（共用一套杆）");
         double ext = CageChain.RodExtension(_scene, chain);
-        AddNumber(PropsHost, "笼杆伸出", ext, "mm", 5, 0, 300, v =>
+        AddNumber(PropsHost, "笼杆伸出", ext, "mm", 5, 0, 300, (v, key) =>
         {
             CageChain.SetRodExtension(_scene, AssemblyResolver.Resolve(_scene), part.Id, v);
             _statusExtra = $"笼杆两端各伸出 {v:0.#} mm（穿进去 / 穿出来）";
             Refresh(false);
             UpdateStatus();
-            CommitChange();
+            CommitChange(key);
         });
     }
 
@@ -739,38 +740,22 @@ public sealed partial class MainPage
         if (value != before) CommitChange();   // −/＋ 每点一下是一步；已到量程边界没变时不记空步
     }
 
-    /// <summary>换型号：镜架换了之后要重新检查里面的光学件还装得下吗；还要重新过一遍装配规则（插片 DFM1T3 只能插在 C4W 里）。</summary>
+    /// <summary>
+    /// 换型号：先无条件过装配守卫（含能否独立摆放、光学件与子零件兼容，B10），通过后清掉旧型号的调节参数
+    /// （避免五轴 Z 的 adjAxial 残留成套管调焦等），再解析、刷新并记一步。
+    /// </summary>
     private bool TryChangePartModel(Part part, string nextKey)
     {
         string before = part.ModelKey;
+        if (!AssemblyRules.ValidateModelChange(_scene, part, nextKey, out var why))
+        {
+            _statusExtra = why ?? "不能换成这个型号";
+            UpdateStatus();
+            return false;
+        }
+
         part.ModelKey = nextKey;
-
-        if (part.Kind == PartKind.Mount && _scene.OpticIn(part.Id) is { } optic &&
-            MountSpecs.TryGet(nextKey, out var spec) && !MountSpecs.Accepts(spec, optic))
-        {
-            part.ModelKey = before;
-            _statusExtra = MountSpecs.RejectReason(spec, optic) ?? "这个镜架装不下当前光学件";
-            UpdateStatus();
-            return false;
-        }
-
-        // 装配规则守卫：换成插片（或从插片换成别的镜架）后，它和父零件 / 子零件的关系还合不合法。
-        if (part.ParentId is not null && _scene.FindPart(part.ParentId) is { } parent &&
-            !AssemblyRules.CanAttach(_scene, part, parent, out var whyParent))
-        {
-            part.ModelKey = before;
-            _statusExtra = whyParent ?? "这个型号装不到当前的父零件上";
-            UpdateStatus();
-            return false;
-        }
-        foreach (var child in _scene.ChildrenOf(part.Id))
-        {
-            if (AssemblyRules.CanAttach(_scene, child, part, out var whyChild)) continue;
-            part.ModelKey = before;
-            _statusExtra = whyChild ?? "这个型号装不下当前的子零件";
-            UpdateStatus();
-            return false;
-        }
+        PartAdjustments.ClearAdjustments(part, before);
 
         MarkDirty();
         _statusExtra = $"已换成 {PartLibrary.Get(nextKey).Label}";
@@ -786,6 +771,7 @@ public sealed partial class MainPage
 
         PropsHost.Children.Add(GroupHeader("名称"));
         var nameBox = new TextBox { Text = el.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        AutomationProperties.SetAutomationId(nameBox, "NameBox");
         string? nameEditKey = null;
         nameBox.GotFocus += (_, _) => nameEditKey = NewGestureKey($"name:optic:{el.Id}");
         nameBox.TextChanged += (_, _) =>
@@ -822,37 +808,37 @@ public sealed partial class MainPage
         PropsHost.Children.Add(GroupHeader("位姿"));
         if (el.MountPartId is null)
         {
-            AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -TableHalfX, TableHalfX, v =>
+            AddNumber(PropsHost, "X 位置", el.Pos.X, "mm", 1, -TableHalfX, TableHalfX, (v, key) =>
             {
                 el.Pos = new Vector3((float)v, el.Pos.Y, el.Pos.Z);
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
-            AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, v =>
+            AddNumber(PropsHost, "Y 位置", el.Pos.Y, "mm", 1, -TableHalfY, TableHalfY, (v, key) =>
             {
                 el.Pos = new Vector3(el.Pos.X, (float)v, el.Pos.Z);
                 Refresh(false);
-                CommitChange();
+                CommitChange(key);
             });
         }
         AddOpticHeightRow(el);
-        AddNumber(PropsHost, "方位角", el.Yaw, "°", 1, null, null, v =>
+        AddNumber(PropsHost, "方位角", el.Yaw, "°", 1, null, null, (v, key) =>
         {
             el.Yaw = v;
             Refresh(false);
-            CommitChange();
+            CommitChange(key);
         });
-        AddNumber(PropsHost, "俯仰角", el.Pitch, "°", 1, null, null, v =>
+        AddNumber(PropsHost, "俯仰角", el.Pitch, "°", 1, null, null, (v, key) =>
         {
             el.Pitch = v;
             Refresh(false);
-            CommitChange();
+            CommitChange(key);
         });
-        AddNumber(PropsHost, "滚转", el.Roll, "°", 1, null, null, v =>
+        AddNumber(PropsHost, "滚转", el.Roll, "°", 1, null, null, (v, key) =>
         {
             el.Roll = v;
             Refresh(false);
-            CommitChange();
+            CommitChange(key);
         });
 
         // 光学参数（结构件现在由零件决定，不再出现在这里）
@@ -893,12 +879,12 @@ public sealed partial class MainPage
 
         string? postId = PostOfOptic(el);
         bool locked = postId is not null && AssemblyResolver.IsPostLocked(_scene, postId);
-        AddNumber(PropsHost, "高度", el.Pos.Z, "mm", 1, range.Value.Min, range.Value.Max, v =>
+        AddNumber(PropsHost, "高度", el.Pos.Z, "mm", 1, range.Value.Min, range.Value.Max, (v, key) =>
         {
             if (locked) return;
             CoaxialAxis.SetHeight(_scene, _resolved!, el.Id, v);   // 同轴的接杆一起等高
             Refresh(false);
-            CommitChange();
+            CommitChange(key);
         });
         NoteLine(locked
             ? "接杆支架的锁紧螺丝拧着：先松开才能调高度"
@@ -991,7 +977,7 @@ public sealed partial class MainPage
     }
 
     private void AddNumber(StackPanel host, string label, double value, string unit,
-        double step, double? min, double? max, Action<double> onChanged)
+        double step, double? min, double? max, Action<double, string?> onChanged)
     {
         var row = FieldRow(label);
         var box = new NumberBox
@@ -1005,11 +991,16 @@ public sealed partial class MainPage
         };
         if (min.HasValue) box.Minimum = min.Value;
         if (max.HasValue) box.Maximum = max.Value;
+        // 同一输入会话共用合并键（A10）：文本框内的 Ctrl+Z 文本撤销回写 ValueChanged 时替换栈顶，
+        // 不往场景历史里新增一步（场景历史步数不变）。
+        string? editKey = null;
+        box.GotFocus += (_, _) => editKey = NewGestureKey($"num:{label}");
         box.ValueChanged += (_, e) =>
         {
             if (!double.IsFinite(e.NewValue)) return;
             MarkDirty();
-            onChanged(e.NewValue);
+            editKey ??= NewGestureKey($"num:{label}");
+            onChanged(e.NewValue, editKey);
         };
         row.Children.Add(box);
         row.Children.Add(new TextBlock
@@ -1042,12 +1033,15 @@ public sealed partial class MainPage
                 };
                 if (spec.Min.HasValue) box.Minimum = spec.Min.Value;
                 if (spec.Max.HasValue) box.Maximum = spec.Max.Value;
+                // 同一焦点会话同 key：文本框内 Ctrl+Z 触发的 ValueChanged 只替换栈顶，不新增场景历史步（A10）。
+                string? numEditKey = null;
+                box.GotFocus += (_, _) => numEditKey = NewGestureKey($"spec:{spec.Key}:{el.Id}");
                 box.ValueChanged += (_, e) =>
                 {
                     if (!double.IsFinite(e.NewValue)) return;
                     MarkDirty();
                     el.Params.Set(spec.Key, e.NewValue);
-                    AfterSpecChange(el, spec.Key);
+                    AfterSpecChange(el, spec.Key, numEditKey ??= NewGestureKey($"spec:{spec.Key}:{el.Id}"));
                 };
                 row.Children.Add(box);
                 if (spec.Unit.Length > 0)

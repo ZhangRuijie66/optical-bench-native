@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Input;
 using OpticalBench.Core.Assembly;
 using OpticalBench.Core.Projects;
 
@@ -9,8 +10,9 @@ namespace OpticalBench.App;
 /// <para>
 /// 约定：会改场景的操作完成并刷新 / 解析后调用 <see cref="CommitChange"/> 记一步；
 /// 连续拖动 / 长按用同一个非空 coalesceKey 合并为一步（key 带手势序号，两次独立手势不会被合并）。
-/// 新建 / 打开 / 导入与显式保存（保存当前项目 / 保存为新项目）后调用 <see cref="ResetHistoryBaseline"/> 建立新基线；
-/// 失焦自动保存 / 门户前自动保存只更新已保存签名、标干净，<b>保留</b>撤销历史；载入预设只追加一步、不重置基线。
+/// 新建 / 打开 / 导入后调用 <see cref="ResetHistoryBaseline"/> 建立新基线；
+/// 显式保存与失焦 / 门户前自动保存统一走「更新已保存签名 + 标历史保存点」，<b>都保留</b>撤销历史（A11）；
+/// 载入预设只追加一步、不重置基线。
 /// </para>
 /// </summary>
 public sealed partial class MainPage
@@ -35,8 +37,8 @@ public sealed partial class MainPage
     private string NewGestureKey(string prefix) => $"{prefix}:{++_gestureSeq}";
 
     /// <summary>
-    /// 建立新基线（新建 / 打开 / 导入 / 显式保存后）：清空历史，把当前（已解析的）场景记为第 0 个状态，不带 coalesceKey。
-    /// 失焦自动保存 / 门户前自动保存<b>不</b>调用它：自动保存后历史仍可撤销，脏判定改由存档签名比对给出。
+    /// 建立新基线（新建 / 打开 / 导入后）：清空历史，把当前（已解析的）场景记为第 0 个状态并标为保存点，不带 coalesceKey。
+    /// 显式保存与失焦 / 门户前自动保存都<b>不</b>调用它：它们只更新已保存签名并 <see cref="MarkHistorySavePoint"/>。
     /// </summary>
     private void ResetHistoryBaseline()
     {
@@ -44,11 +46,19 @@ public sealed partial class MainPage
         try
         {
             _history.Push(_scene);
+            _history.MarkSavePoint();
         }
         catch (Exception ex)
         {
             App.CrashLog("HistoryBaselineFailed", ex);
         }
+        UpdateHistoryButtons();
+    }
+
+    /// <summary>保存成功（显式或自动）后在现有历史里标出保存点：不清历史、不打断当前合并键之外的后续步进。</summary>
+    private void MarkHistorySavePoint()
+    {
+        _history.MarkSavePoint();
         UpdateHistoryButtons();
     }
 
@@ -75,9 +85,10 @@ public sealed partial class MainPage
     }
 
     /// <summary>
-    /// 撤销 / 重做 / 切换场景前，丢掉持有旧模型对象引用的临时状态：
-    /// 拧螺丝动画与按住连续微调都抓着旧的 <see cref="OpticalBench.Core.Model.Part"/> 实例，
-    /// 而这些实例在还原后已不在场景里。指针拖动只保存 id，可以继续按 id 找到还原后的新对象。
+    /// 撤销 / 重做 / 切换场景前，停掉并复位所有临时交互状态：
+    /// 拧螺丝动画与按住连续微调抓着旧 <see cref="OpticalBench.Core.Model.Part"/> 实例（还原后已不在场景里）；
+    /// 指针拖动状态机（<c>_mode</c> / <c>_dragId</c> / 起点与组员起点）若不清掉，还原后再移动会按撤销前的
+    /// 起点重算位移导致零件瞬移、组员错位（A9）。所以这里一并复位模式、释放指针捕获、解冻 HUD。
     /// </summary>
     private void AbortTransientInteractions()
     {
@@ -92,17 +103,27 @@ public sealed partial class MainPage
         _screwActive.Clear();
         _clampRotating = false;
 
-        // 指针拖动若恰好在进行中：Undo 已断开合并链，换一个新 key 并清零「已改动」，
-        // 后续真实移动会作为新的一步记录，松手时若没有新改动则不会压入重复状态。
-        if (_gestureKey is not null)
+        _mode = DragMode.None;
+        _dragId = null;
+        _dragIsPart = false;
+        _dragStartPos = default;
+        _dragGroupStarts.Clear();
+        _planeStart = null;
+        _lockAxis = null;
+        _pressMoved = false;
+        _pressWasEmpty = false;
+        _attachCandidateId = null;
+        _gestureKey = null;
+        _gestureChanged = false;
+
+        _hudFrozen = false;
+        _hudGestureKey = null;
+        _hudGestureChanged = false;
+
+        if (_ready)
         {
-            _gestureKey = NewGestureKey("gesture");
-            _gestureChanged = false;
-        }
-        if (_hudGestureKey is not null)
-        {
-            _hudGestureKey = NewGestureKey("hud");
-            _hudGestureChanged = false;
+            try { Viewport.ReleasePointerCaptures(); } catch { /* 视口已释放时忽略 */ }
+            SetCursor(InputSystemCursorShape.Arrow);
         }
     }
 
@@ -137,7 +158,7 @@ public sealed partial class MainPage
                 UpdateStatus();
                 return;
             }
-            AfterHistoryRestore("已撤销");
+            AfterHistoryRestore(_history.IsAtSavePoint ? "已撤销（回到保存点）" : "已撤销");
         }
         finally
         {
@@ -177,7 +198,7 @@ public sealed partial class MainPage
                 UpdateStatus();
                 return;
             }
-            AfterHistoryRestore("已重做");
+            AfterHistoryRestore(_history.IsAtSavePoint ? "已重做（回到保存点）" : "已重做");
         }
         finally
         {
@@ -187,8 +208,9 @@ public sealed partial class MainPage
 
     /// <summary>
     /// 顶栏「撤销 / 重做」按钮的可用状态跟随历史栈：没有可撤销 / 可重做的状态时置灰。
-    /// 所有会改变 CanUndo / CanRedo 的入口都调用它：重置基线（新建 / 打开 / 导入 / 显式保存）、
-    /// 记一步（含载入预设、清空）、撤销、重做（后两者在 finally 里兜底所有返回路径）。
+    /// 所有会改变 CanUndo / CanRedo 的入口都调用它：重置基线（新建 / 打开 / 导入）、
+    /// 记一步（含载入预设、清空）、保存 / 自动保存后标保存点、撤销、重做（后两者在 finally 里兜底所有返回路径）。
+    /// 保存只标保存点、不清历史（A11），所以保存后按钮仍按真实历史栈显示，不会双双置灰。
     /// </summary>
     private void UpdateHistoryButtons()
     {
@@ -204,9 +226,9 @@ public sealed partial class MainPage
 
     /// <summary>
     /// 撤销 / 重做成功后的统一刷新链路：
-    /// 丢掉失效几何缓存 → 处理选中（id 还在就保持，否则清空）→ 全量 Refresh(true)
-    /// （内含 RealignFixedClamps / AssemblyResolver.Resolve / 追迹 / 重建几何 / 重取 HUD 对应对象 /
-    /// 重建光学件列表、零件列表、属性面板、理想成像 / 光屏取景 / 状态栏）→ 按是否停在基线更新脏标记。
+    /// 丢掉失效几何缓存 → 处理选中（id 还在就保持，否则清空）→ 全量 Refresh(true, realignClamps: false)
+    /// （跳过 RealignFixedClamps 对孔改写，直接 Resolve / 追迹 / 重建几何 / 重取 HUD 对应对象 /
+    /// 重建光学件列表、零件列表、属性面板、理想成像 / 光屏取景 / 状态栏）→ 按已保存签名更新脏标记。
     /// 属性面板的事件闭包随之用还原后的新对象重建，不会继续引用旧对象。
     /// </summary>
     private void AfterHistoryRestore(string status)
@@ -214,18 +236,16 @@ public sealed partial class MainPage
         _geometryCache.Clear();          // 场景内容整体换了：几何 memo 缓存全部失效
         _attachCandidateId = null;
 
-        // 选中状态：按 id 在还原后的场景里重新确认——还在就保持选中，已被撤掉 / 重做掉就清空。
         if (_selectedId is not null &&
             _scene.FindById(_selectedId) is null &&
             _scene.FindPart(_selectedId) is null)
             _selectedId = null;
 
-        // 预设高亮只是「上次点了哪个预设按钮」的界面提示，历史里不保存它；撤销 / 重做后内容不再保证对应，清掉。
         _currentPresetId = null;
         ClearPresetHighlight();
 
         _statusExtra = status;
-        Refresh(true);
+        Refresh(true, realignClamps: false);
         UpdateDirtyAfterHistory();
     }
 
