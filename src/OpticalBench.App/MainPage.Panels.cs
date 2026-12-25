@@ -283,10 +283,12 @@ public sealed partial class MainPage
     {
         var table = _scene.Table;
         PropsHost.Children.Add(GroupHeader("平台底板"));
+        // B15：宽 X / 深 Y 输入框回调不重建属性面板（rebuildProps:false），否则正在输入的 NumberBox 被销毁、
+        // 焦点丢失、会话键也没了，A10 的「一次输入一步」在这两个字段上不成立。
         AddNumber(PropsHost, "宽 X", table.SizeX, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
-            (v, key) => ApplyTableSize(v, _scene.Table.SizeY, key));
+            (v, key) => ApplyTableSize(v, _scene.Table.SizeY, key, rebuildProps: false));
         AddNumber(PropsHost, "深 Y", table.SizeY, "mm", 50, TableSpec.MinSize, TableSpec.MaxSize,
-            (v, key) => ApplyTableSize(_scene.Table.SizeX, v, key));
+            (v, key) => ApplyTableSize(_scene.Table.SizeX, v, key, rebuildProps: false));
 
         var presets = new (string Label, double W, double H)[]
         {
@@ -317,8 +319,13 @@ public sealed partial class MainPage
         NoteLine("取消选中（Esc）时在这里改平台尺寸；改完相机会自动适应新板面");
     }
 
-    /// <summary>改平台底板长宽：更新规格 → 挪回越界散件 → 全量刷新 → 相机适应。</summary>
-    private void ApplyTableSize(double w, double h, string? coalesceKey = null)
+    /// <summary>
+    /// 改平台底板长宽：更新规格 → 挪回越界散件 → 刷新 → 相机适应。
+    /// <paramref name="rebuildProps"/> 为 false 时不重建属性面板（B15：宽 X / 深 Y 输入框回调要保住
+    /// 正在输入的 NumberBox 与焦点会话键），台面网格 / 孔阵 / 光束裁剪盒 / 相机适应 / 状态栏照常更新。
+    /// 预设按钮仍用默认的 true（全量刷新）。
+    /// </summary>
+    private void ApplyTableSize(double w, double h, string? coalesceKey = null, bool rebuildProps = true)
     {
         var old = _scene.Table;
         var next = old.WithSize(w, h);
@@ -336,7 +343,7 @@ public sealed partial class MainPage
                 e.Pos = new Vector3(Math.Clamp(e.Pos.X, -hx, hx), Math.Clamp(e.Pos.Y, -hy, hy), e.Pos.Z);
 
         _statusExtra = $"平台底板改成 {next.SizeX:0}×{next.SizeY:0} mm（孔距 {next.HolePitch:0} mm）";
-        Refresh(true);
+        Refresh(rebuildProps);
         FitView();
         UpdateStatus();
         CommitChange(coalesceKey);

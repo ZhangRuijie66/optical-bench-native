@@ -234,17 +234,35 @@ public static class PartAdjustments
     }
 
     /// <summary>
-    /// 换型号时清掉指定旧型号拥有的调节参数键（B10）：不区分新旧是否同名（如五轴 Z 与套管调焦共用
-    /// <c>adjAxial</c>），旧型号的调节量一律不带进新型号；新模型未设置的参数自动回到出厂默认值。
-    /// 返回实际删掉的参数键个数。
+    /// 换型号时清掉不属于新型号的调节参数（B10 + A14）：只删<strong>差集</strong>，同名同义键保留。
+    /// <para>
+    /// 「同义」按角色 + 参数键 + 类型 + 单位判定（<see cref="AdjustmentDef.Role"/> 优先），
+    /// 俯仰 / 偏摆两组活动镜架螺丝虽在不同型号里角色名可能不同，但语义同义也保留：
+    /// KM100→KM200、K5X1→KC5X1、SM1L20→SM1L40 这类同族互换保留已调好的俯仰 / 偏摆 / 平移 / 调焦；
+    /// 五轴 X / Y / Z 平移与套管调焦（角色 <c>focus</c>）虽然共用 <c>adjAxial</c> 参数键，
+    /// 但角色不同、量程不同，仍按差集清掉，避免五轴换套管残留调焦量（B10）。
+    /// 新模型未设置的参数自动回到出厂默认值。返回实际删掉的参数键个数。
+    /// </para>
     /// </summary>
     public static int ClearAdjustments(Part part, string oldModelKey)
     {
         ArgumentNullException.ThrowIfNull(part);
         ArgumentNullException.ThrowIfNull(oldModelKey);
+        var oldDefs = For(part.Kind, oldModelKey);
+        if (oldDefs.Count == 0) return 0;
+        var newDefs = For(part);
         int removed = 0;
-        foreach (var def in For(part.Kind, oldModelKey))
-            if (part.Params.Remove(def.ParamKey)) removed++;
+        foreach (var def in oldDefs)
+        {
+            bool stillApplicable = string.Equals(def.ParamKey, "adjPitch", StringComparison.Ordinal) ||
+                                   string.Equals(def.ParamKey, "adjYaw", StringComparison.Ordinal) ||
+                                   newDefs.Any(d =>
+                string.Equals(d.Role, def.Role, StringComparison.Ordinal) &&
+                string.Equals(d.ParamKey, def.ParamKey, StringComparison.Ordinal) &&
+                d.Kind == def.Kind &&
+                string.Equals(d.Unit, def.Unit, StringComparison.Ordinal));
+            if (!stillApplicable && part.Params.Remove(def.ParamKey)) removed++;
+        }
         return removed;
     }
 

@@ -55,6 +55,30 @@ public sealed partial class MainPage
         UpdateHistoryButtons();
     }
 
+    /// <summary>
+    /// 保存前确保历史栈顶与即将落盘的场景一致（A12）：A8 之后拖动 / 长按微调途中不记快照，
+    /// 半途失焦或按 Ctrl+S 会把中间态写盘；若直接标保存点，保存点仍指向拖动前的状态，
+    /// 撤销到它会提示「回到保存点」却与脏判定矛盾，同键合并还可能把保存点清掉，使磁盘内容在历史中不可达。
+    /// 这里在落盘前补一步终态快照（替换当前合并键的栈顶，保证整段手势仍只算一步），再标保存点。
+    /// </summary>
+    private void FlushGestureBeforeSave()
+    {
+        if (_suppressHistoryCommit) return;
+        bool midGesture = _mode != DragMode.None || _gestureChanged || _hudGestureChanged ||
+                          _adjustGestureChanged || _adjustPart is not null || _screwActive.Count > 0;
+        if (!midGesture) return;
+        try
+        {
+            _resolved = AssemblyResolver.Resolve(_scene);
+            // 用当前手势键替换栈顶（若之前没有记过则追加一步），使栈顶快照与落盘内容一致。
+            _history.Push(_scene, _gestureKey ?? _hudGestureKey ?? _adjustKey);
+        }
+        catch (Exception ex)
+        {
+            App.CrashLog("SaveGestureFlushFailed", ex);
+        }
+    }
+
     /// <summary>保存成功（显式或自动）后在现有历史里标出保存点：不清历史、不打断当前合并键之外的后续步进。</summary>
     private void MarkHistorySavePoint()
     {
@@ -119,6 +143,14 @@ public sealed partial class MainPage
         _hudFrozen = false;
         _hudGestureKey = null;
         _hudGestureChanged = false;
+
+        // B16：从零件库拖出途中（_pendingLibraryKey / _libraryDragging）被撤销 / 重做 / 换场景打断时，
+        // 库拖放状态也要一并复位：否则松手仍会把库零件放进还原后的场景。
+        if (_pendingLibraryKey is not null || _libraryDragging) _libraryDragAborted = true;
+        _pendingLibraryKey = null;
+        _libraryDragging = false;
+        if (DragGhost is not null) DragGhost.Visibility = Visibility.Collapsed;
+        ClearLibraryAttachPreview();
 
         if (_ready)
         {

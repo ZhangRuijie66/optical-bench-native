@@ -109,18 +109,24 @@ public static class LegacyAssembly
     }
 
     /// <summary>
-    /// 只读计算某个光学件对应的旧模型元件参数（不写入活场景）。键按固定顺序给出，
-    /// 与 <see cref="WriteBackLegacyParams"/> 的回写顺序完全一致；没有可回写的零件时返回空列表。
+    /// 只读计算某个光学件对应的旧模型元件参数（不写入活场景）。键按固定顺序给出。
+    /// <para>
+    /// D9：未装镜架的光学件显式导出 <c>mount = "none"</c>——网页版元件默认值给每种元件都配了默认 mount
+    /// （透镜是套管、激光是壳体托架、光屏是接杆），若导出时省略该字段，网页版会画出并不存在的结构件。
+    /// </para>
     /// </summary>
     public static IReadOnlyList<KeyValuePair<string, object>> LegacyParamsFor(Scene scene, OpticalElement el)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(el);
-        if (scene.Parts.Count == 0) return [];
 
         var list = new List<KeyValuePair<string, object>>();
         var mount = el.MountPartId is null ? null : scene.FindPart(el.MountPartId);
-        if (mount is null) return list;
+        if (mount is null)
+        {
+            list.Add(new KeyValuePair<string, object>("mount", "none"));
+            return list;
+        }
 
         void Add(string key, object value) => list.Add(new KeyValuePair<string, object>(key, value));
 
@@ -164,18 +170,6 @@ public static class LegacyAssembly
             }
         }
         return list;
-    }
-
-    /// <summary>
-    /// 把零件装配体回写成旧模型的元件参数（存档兼容用）：网站版读档时仍然能画出整套结构件。
-    /// 没有零件的场景不动。
-    /// </summary>
-    public static void WriteBackLegacyParams(Scene scene)
-    {
-        ArgumentNullException.ThrowIfNull(scene);
-        foreach (var el in scene.Elements)
-            foreach (var kv in LegacyParamsFor(scene, el))
-                el.Params.SetValue(kv.Key, kv.Value);
     }
 
     /// <summary>镜架型号 → 旧模型的安装方式字符串。</summary>

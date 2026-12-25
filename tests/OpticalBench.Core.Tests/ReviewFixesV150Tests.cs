@@ -470,13 +470,13 @@ public class ReviewFixesV150Tests
         string before = mount.ModelKey;
         mount.ModelKey = "SM1L40";
         int removed = PartAdjustments.ClearAdjustments(mount, before);
-        Assert.Equal(5, removed);
+        Assert.Equal(3, removed);   // A14：俯仰 / 偏摆同义保留，五轴 X / Y / Z 不属于套管，清掉
 
         Assert.False(mount.Params.Contains("adjAxial"));
         Assert.False(mount.Params.Contains("adjX"));
         Assert.False(mount.Params.Contains("adjY"));
-        Assert.False(mount.Params.Contains("adjPitch"));
-        Assert.False(mount.Params.Contains("adjYaw"));
+        Assert.Equal(1.2, mount.GetDouble("adjPitch"), 6);
+        Assert.Equal(-0.5, mount.GetDouble("adjYaw"), 6);
         Assert.True(PartAdjustments.TryGet(mount, "focus", out var focusDef));
         Assert.Equal(0d, PartAdjustments.Value(mount, focusDef));
 
@@ -484,8 +484,10 @@ public class ReviewFixesV150Tests
         PartAdjustments.Set(mount, focusDef, 3d);
         Assert.Equal(3d, mount.GetDouble("adjAxial"), 6);
         Assert.True(AssemblyRules.ValidateModelChange(scene, mount, "K5X1", out _));
-        PartAdjustments.ClearAdjustments(mount, "SM1L20");
+        // A14：focus 与五轴 z 角色不同，换回五轴时仍清掉套管调焦量，避免残留 3 mm Z 偏移。
+        // 此处模拟界面换型号流程：先换型号、再清旧型号调节量（ClearAdjustments 读当前 part.ModelKey）。
         mount.ModelKey = "K5X1";
+        PartAdjustments.ClearAdjustments(mount, "SM1L20");
         Assert.Equal(Vector3.Zero, PartAdjustments.FiveAxisOffset(mount));
     }
 }

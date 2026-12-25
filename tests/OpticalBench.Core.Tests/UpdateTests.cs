@@ -35,7 +35,7 @@ public class UpdateTests
         Assert.True(new AppVersion(2, 0, 0).CompareTo(new AppVersion(1, 99, 99)) > 0);
         Assert.Equal(0, new AppVersion(1, 0, 0).CompareTo(new AppVersion(1, 0, 0)));
         Assert.Equal("1.2.3", new AppVersion(1, 2, 3).ToString());
-        Assert.Equal(new AppVersion(1, 5, 0), AppVersion.Current);   // 发版时与 AppVersion.cs 同步改
+        Assert.Equal(new AppVersion(1, 6, 0), AppVersion.Current);   // 发版时与 AppVersion.cs 同步改
     }
 
     private const string SampleRelease = """

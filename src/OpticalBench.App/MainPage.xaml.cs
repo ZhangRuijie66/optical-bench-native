@@ -91,6 +91,8 @@ public sealed partial class MainPage : Page
     private bool _pressMoved;
     private bool _pressWasEmpty;
     private bool _clampRotating;     // 正在拖动压块转动：此时不让「已拧紧的螺丝自动对孔」把角度拽回去
+    private double? _clampStartAngle; // B13：按下时的压块转角（取消 / 捕获丢失时还原用）
+    private double? _screwStartR;    // B13：按下时的螺丝槽位 r（同上）
     private Windows.Foundation.Point _pressPoint;
     private Windows.Foundation.Point _orbitLast;
     private Vector3 _dragDropWorld;                 // 最近一次实体拖动的落点（每帧 Refresh 里更新装配高亮用）
@@ -99,6 +101,7 @@ public sealed partial class MainPage : Page
     private string? _pendingLibraryKey;
     private Windows.Foundation.Point _libraryPressPoint;
     private bool _libraryDragging;
+    private bool _libraryDragAborted;   // B16：拖放被撤销中止 → 松手那次 Button.Click 不再放置零件
 
     private readonly Dictionary<string, FloatingElementControl> _huds = new(StringComparer.Ordinal);
 
@@ -324,6 +327,7 @@ public sealed partial class MainPage : Page
         tile.Click += (_, _) =>
         {
             if (_libraryDragging) return;   // 拖放已由 Root_PointerReleased 处理
+            if (_libraryDragAborted) { _libraryDragAborted = false; return; }   // B16：被撤销中止的拖放，松手的 Click 不再放置
             PlaceLibraryItem(item.Key, null);
         };
         // Button 的类处理会把 PointerPressed 标成已处理（普通的 += 收不到），
@@ -343,6 +347,7 @@ public sealed partial class MainPage : Page
         _pendingLibraryKey = key;
         _libraryPressPoint = e.GetCurrentPoint(RootGrid).Position;
         _libraryDragging = false;
+        _libraryDragAborted = false;
         // 抓住指针：拖出按钮范围、一路拖进 3D 视口松手，移动与松手事件都还送得到我们这里。
         b.CapturePointer(e.Pointer);
     }
@@ -805,6 +810,7 @@ public sealed partial class MainPage : Page
         if (!IsDirty || _currentProjectId is null) return;
         try
         {
+            FlushGestureBeforeSave();   // A12：半途手势先落一步，保证保存点与落盘内容一致
             var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
             _currentProjectName = info.Name;
             UpdateProjectTitle();
@@ -831,6 +837,7 @@ public sealed partial class MainPage : Page
             if (name is null) return false;
             try
             {
+                FlushGestureBeforeSave();   // A12：保存前补一步，保存点才对应磁盘内容
                 var created = _projectStore.Create(name, _scene);
                 _currentProjectId = created.Id;
                 _currentProjectName = created.Name;
@@ -851,6 +858,7 @@ public sealed partial class MainPage : Page
 
         try
         {
+            FlushGestureBeforeSave();   // A12：保存前补一步，保存点才对应磁盘内容
             var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
             _currentProjectName = info.Name;
             UpdateProjectTitle();
@@ -1180,6 +1188,8 @@ public sealed partial class MainPage : Page
         _pressWasEmpty = false;
         _lockAxis = null;
         _dragDropWorld = default;
+        _clampStartAngle = null;
+        _screwStartR = null;
         Viewport.CapturePointer(e.Pointer);
 
         if (p.Properties.IsRightButtonPressed || p.Properties.IsMiddleButtonPressed)
@@ -1189,15 +1199,18 @@ public sealed partial class MainPage : Page
             {
                 var (rightId, rightRole) = SplitPickTag(rightTag);
                 // 先查调节表：像可动座 #cell 这种带 # 但无调节角色的标签不按螺丝处理（B11）
-                if (rightRole is not null && rightId is not null && _scene.FindPart(rightId) is { } rightPart &&
-                    PartAdjustments.TryGet(rightPart, rightRole, out _))
+                // B14：滑环标签 slide → 调节角色 focus 的映射在 ResolveAdjustRole 里统一做。
+                if (rightRole is not null && rightId is not null && _scene.FindPart(rightId) is { } rightPart)
                 {
-                    _mode = DragMode.None;
-                    Select(rightPart.Id);
-                    BeginAdjustHold(rightPart, rightRole, reverse: true);
-                    Viewport.ReleasePointerCapture(e.Pointer);
-                    e.Handled = true;
-                    return;
+                    string rightAdjustRole = ResolveAdjustRole(rightPart, rightRole);
+                    if (PartAdjustments.TryGet(rightPart, rightAdjustRole, out _))
+                    {
+                        _mode = DragMode.None;
+                        Select(rightPart.Id);
+                        BeginAdjustHold(rightPart, rightAdjustRole, reverse: true);
+                        e.Handled = true;
+                        return;
+                    }
                 }
             }
             _mode = DragMode.Pan;
@@ -1220,16 +1233,19 @@ public sealed partial class MainPage : Page
         // 点微调螺丝 / 锁紧环 / 滑环（拾取标签形如 零件id#角色，且角色在调节表里）：拧动它，不进入拖拽态。
         // 非调节角色（如可动座 #cell）落到下面按普通零件拖动装配体（B11）。
         var (hitId, role) = SplitPickTag(hit);
-        if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable &&
-            PartAdjustments.TryGet(adjustable, role, out _))
+        if (role is not null && hitId is not null && _scene.FindPart(hitId) is { } adjustable)
         {
-            // 按住不动 = 连续拧（0.4 秒后连发）；按住上下拖 = 跟手拧（上 +、下 −）。
-            _mode = DragMode.Adjust;
-            Select(adjustable.Id);
-            // Shift + 左键 = 逆时针（反向拧），和右键等价
-            BeginAdjustHold(adjustable, role, reverse: IsModifierDown(VirtualKey.Shift));
-            e.Handled = true;
-            return;
+            string adjustRole = ResolveAdjustRole(adjustable, role);   // B14：滑环标签 slide → 调节角色 focus
+            if (PartAdjustments.TryGet(adjustable, adjustRole, out _))
+            {
+                // 按住不动 = 连续拧（0.4 秒后连发）；按住上下拖 = 跟手拧（上 +、下 −）。
+                _mode = DragMode.Adjust;
+                Select(adjustable.Id);
+                // Shift + 左键 = 逆时针（反向拧），和右键等价
+                BeginAdjustHold(adjustable, adjustRole, reverse: IsModifierDown(VirtualKey.Shift));
+                e.Handled = true;
+                return;
+            }
         }
         hit = hitId ?? hit;
 
@@ -1242,6 +1258,7 @@ public sealed partial class MainPage : Page
             {
                 _mode = DragMode.ScrewSlide;
                 _dragId = screw.Id;
+                _screwStartR = screw.GetDouble("screwR", ForkClamp.DefaultScrewR);   // B13：取消时还原槽位
                 SetCursor(InputSystemCursorShape.SizeAll);
                 e.Handled = true;
                 return;
@@ -1261,6 +1278,7 @@ public sealed partial class MainPage : Page
             _mode = DragMode.ClampRotate;
             _dragId = clampPart.Id;
             _clampRotating = false;
+            _clampStartAngle = clampPart.GetDouble("angle", ForkClamp.DefaultForkAngle);   // B13：取消时还原转角
             _gestureKey = NewGestureKey($"clampAngle:{clampPart.Id}");
             _gestureChanged = false;
             SetCursor(InputSystemCursorShape.SizeAll);
@@ -1518,12 +1536,24 @@ public sealed partial class MainPage : Page
             UpdateAttachCandidate(_dragDropWorld);
             if (_attachCandidateId is not null) attached = TryAttach();
             _attachCandidateId = null;
-            if (_gestureChanged || attached) MarkDirty();
+            bool changed = _gestureChanged || attached;
+            if (changed) MarkDirty();
+            // B12：先复位拖动模式与拖动对象（以及 _pressMoved），再 Refresh(true)。
+            // 否则 Refresh 里的装配候选钩子（_mode == Entity && _pressMoved && _dragId 都还在）会用同一落点
+            // 把刚装上的目标重新算成候选，松手后目标持续高亮到下一次选中。
+            _mode = DragMode.None;
+            _dragId = null;
+            _dragIsPart = false;
+            _pressMoved = false;
+            _planeStart = null;
+            _lockAxis = null;
+            _gestureKey = null;
+            _gestureChanged = false;
             Refresh(true);
             if (string.IsNullOrEmpty(_statusExtra)) _statusExtra = "已移动";
             UpdateStatus();
             // A8：途中零快照；松手 Refresh(true) 已解析 + 对孔，这里压入唯一一步终态（没动过位置也不记空步）。
-            if (_gestureChanged || attached) CommitChange();
+            if (changed) CommitChange();
         }
         else if (_pressWasEmpty && !_pressMoved)
         {
@@ -1540,6 +1570,99 @@ public sealed partial class MainPage : Page
         e.Handled = true;
     }
 
+    /// <summary>
+    /// B13：指针被系统取消（触控取消 / 被别的手势打断）→ 按「复位」处理，不走松手装配、也不记一步历史。
+    /// </summary>
+    private void Viewport_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_ready) return;
+        CancelViewportGesture();
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// B13：指针捕获被抢走（窗口失活、弹出层抢捕获等）→ 同取消处理。
+    /// 正常松手末尾的 <c>ReleasePointerCapture</c> 也会触发本事件，但那时临时状态已复位（<see cref="CancelViewportGesture"/> 会直接返回）。
+    /// </summary>
+    private void Viewport_LostPointerCapture(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_ready) return;
+        CancelViewportGesture();
+    }
+
+    /// <summary>
+    /// B13：把进行中的指针手势按「复位」处理：停掉按住连发 / 连续微调，把被拖的零件（含同轴组员）、压块转角、
+    /// 螺丝槽位、微调量还原到按下时的状态，清空装配候选高亮并释放捕获，然后 Refresh 重画。不装配、不写历史。
+    /// </summary>
+    private void CancelViewportGesture()
+    {
+        // 没有任何进行中的临时手势（比如正常松手后触发的 PointerCaptureLost）→ 什么都不做。
+        if (_mode == DragMode.None && _adjustPart is null) return;
+
+        // 1) 按住微调（3D 里按住螺丝 / 拖动拧）：停表并还原到按下那一格之前的值。
+        _adjustTimer?.Stop();
+        if (_adjustPart is not null && _adjustDef is not null)
+            PartAdjustments.Set(_adjustPart, _adjustDef, _adjustStartValue);
+        _adjustPart = null;
+        _adjustDef = null;
+        _adjustDragging = false;
+        _adjustKey = null;
+        _adjustGestureChanged = false;
+
+        // 2) 按模式把被改动的状态还原到拖动起点。
+        if (_dragId is not null)
+        {
+            if (_mode == DragMode.Entity)
+            {
+                if (_dragIsPart)
+                {
+                    if (_scene.FindPart(_dragId) is { } dragged) dragged.Pos = _dragStartPos;
+                    foreach (var (gid, start) in _dragGroupStarts)
+                        if (_scene.FindPart(gid) is { } peer) peer.Pos = start;
+                }
+                else if (_scene.FindById(_dragId) is { } el)
+                {
+                    el.Pos = new Vector3(_dragStartPos.X, _dragStartPos.Y, el.Pos.Z);
+                }
+            }
+            else if (_mode == DragMode.ClampRotate && _clampStartAngle is { } startAngle &&
+                     _scene.FindPart(_dragId) is { } clamp)
+            {
+                clamp.Params.Set("angle", startAngle);
+            }
+            else if (_mode == DragMode.ScrewSlide && _screwStartR is { } startR &&
+                     _scene.FindPart(_dragId) is { } slideScrew)
+            {
+                slideScrew.Params.Set("screwR", startR);
+            }
+        }
+
+        // 3) 复位全部临时状态（与 AbortTransientInteractions 同口径，不动场景内容）。
+        _clampRotating = false;
+        _mode = DragMode.None;
+        _dragId = null;
+        _dragIsPart = false;
+        _dragStartPos = default;
+        _dragGroupStarts.Clear();
+        _planeStart = null;
+        _lockAxis = null;
+        _pressMoved = false;
+        _pressWasEmpty = false;
+        _dragDropWorld = default;
+        _attachCandidateId = null;
+        _gestureKey = null;
+        _gestureChanged = false;
+        _clampStartAngle = null;
+        _screwStartR = null;
+
+        if (_ready)
+        {
+            try { Viewport.ReleasePointerCaptures(); } catch { /* 视口已释放时忽略 */ }
+            SetCursor(InputSystemCursorShape.Arrow);
+            Refresh(true);   // 复位后重画（几何 / 命中 / 属性面板都回到拖动前）；不 CommitChange
+        }
+    }
+
     private void Viewport_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         int delta = e.GetCurrentPoint(Viewport).Properties.MouseWheelDelta;
@@ -1550,7 +1673,7 @@ public sealed partial class MainPage : Page
         {
             var (wheelId, wheelRole) = SplitPickTag(wheelTag);
             if (wheelRole is not null && wheelId is not null && _scene.FindPart(wheelId) is { } wheelPart &&
-                PartAdjustments.TryGet(wheelPart, wheelRole, out var wheelDef))
+                PartAdjustments.TryGet(wheelPart, ResolveAdjustRole(wheelPart, wheelRole), out var wheelDef))
             {
                 double beforeValue = PartAdjustments.Value(wheelPart, wheelDef);
                 double v = PartAdjustments.Nudge(wheelPart, wheelDef, delta > 0 ? 1 : -1);
@@ -1782,8 +1905,9 @@ public sealed partial class MainPage : Page
         Refresh(false);
         if (changed)
         {
-            if (coalesceKey is not null) _hudGestureChanged = true;   // 浮动条按住连发中，松手时再压入终态
-            CommitChange(coalesceKey);
+            // B17：按住连发期间只累积终态、不逐帧做全量快照；松手时由 HoldChanged 统一压入一步（与 A8 对齐）。
+            if (coalesceKey is not null) _hudGestureChanged = true;
+            else CommitChange();
         }
     }
 

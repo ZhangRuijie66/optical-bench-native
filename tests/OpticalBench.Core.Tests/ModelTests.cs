@@ -89,6 +89,8 @@ public class ModelTests
 
             var pa = a.Params.ToDictionary();
             var pb = b.Params.ToDictionary();
+            // D9：无零件场景导出时 mount 一律派生为 "none"，读回后与活场景旧默认不同，按新口径比对
+            pa["mount"] = "none";
             Assert.Equal(pa.Count, pb.Count);
             foreach (var kv in pa)
             {
@@ -97,9 +99,9 @@ public class ModelTests
             }
         }
 
-        // 结构件必须是顶层字段，不是嵌套 params
+        // 结构件必须是顶层字段，不是嵌套 params；D9：无零件场景的 mount 一律显式导出 none
         var saved = SceneJson.Save(first);
-        Assert.Contains("\"mount\": \"housing\"", saved);
+        Assert.Contains("\"mount\": \"none\"", saved);
         Assert.Contains("\"post\": \"TR100/M\"", saved);
         Assert.DoesNotContain("\"params\"", saved);
     }

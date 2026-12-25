@@ -226,9 +226,15 @@ public static class AssemblyRules
             reason = null;
             return true;
         }
-        if (!PartLibrary.TryGet(nextModelKey, out _))
+        if (!PartLibrary.TryGet(nextModelKey, out var nextEntry))
         {
             reason = $"未知的零件型号：{nextModelKey}";
+            return false;
+        }
+        // A13：Core 层一律拒绝跨种类换型号，不依赖界面下拉按种类过滤。
+        if (part.Kind != nextEntry.Kind)
+        {
+            reason = $"型号“{nextModelKey}”属于{nextEntry.Kind}，不能替换当前{part.Kind}种类的零件";
             return false;
         }
 

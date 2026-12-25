@@ -107,6 +107,7 @@ public static class SceneJson
 
                 // 结构件与参数平铺到顶层，与网站读档兼容；派生旧参数叠加在副本上，不改 el.Params
                 var values = el.Params.ToDictionary();
+                values.Remove("mount");   // 一律以派生结果为准（含 D9 的 mount=none），不留陈旧值
                 foreach (var kv in LegacyAssembly.LegacyParamsFor(scene, el))
                     values[kv.Key] = kv.Value;
                 foreach (var kv in values)

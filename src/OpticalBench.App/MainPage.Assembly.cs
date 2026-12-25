@@ -262,11 +262,23 @@ public sealed partial class MainPage
         return i < 0 ? (tag, null) : (tag[..i], tag[(i + 1)..]);
     }
 
+    /// <summary>
+    /// B14：滑环的拾取标签后缀是 <c>slide</c>（PartMeshes.cs），而调节表的角色叫 <c>focus</c>。
+    /// 交给 <see cref="PartAdjustments.TryGet(Part, string, out AdjustmentDef)"/> 之前先做映射：
+    /// <c>slide</c> 本身查不到、而 <c>focus</c> 能查到 → 改用 <c>focus</c>（Core 把标签改成 focus 后也能原样通过）。
+    /// 其它角色（如可动座 <c>cell</c>，B11）原样返回，查表不到就照常按普通零件处理。
+    /// </summary>
+    private static string ResolveAdjustRole(Part part, string role) =>
+        role == "slide" && !PartAdjustments.TryGet(part, "slide", out _) && PartAdjustments.TryGet(part, "focus", out _)
+            ? "focus"
+            : role;
+
     private DispatcherTimer? _adjustTimer;
     private Part? _adjustPart;
     private AdjustmentDef? _adjustDef;
     private int _adjustSign = 1;
     private double _adjustStartY;
+    private double _adjustStartValue;   // B13：按下时的调节量（取消 / 捕获丢失时还原用）
     private int _adjustDragSteps;
     private bool _adjustDragging;
     private readonly System.Diagnostics.Stopwatch _adjustClock = new();
@@ -290,6 +302,7 @@ public sealed partial class MainPage
         _adjustDef = def;
         _adjustSign = reverse ? -1 : 1;
         _adjustStartY = _pressPoint.Y;
+        _adjustStartValue = PartAdjustments.Value(part, def);
         _adjustDragSteps = 0;
         _adjustDragging = false;
         _adjustClock.Restart();
@@ -308,11 +321,7 @@ public sealed partial class MainPage
         double before = PartAdjustments.Value(part, def);
         double v = PartAdjustments.Nudge(part, def, _adjustSign);
         _statusExtra = DescribeAdjust(part, def, v);
-        if (v != before)
-        {
-            _adjustGestureChanged = true;
-            CommitChange(_adjustKey);
-        }
+        if (v != before) _adjustGestureChanged = true;   // B17：按住期间只在内存里累积终态，松手 StopAdjustHold 统一记一步
         RequestRefresh();
     }
 
@@ -327,11 +336,7 @@ public sealed partial class MainPage
         _adjustNextAt = t + 0.06;   // 约 16 格 / 秒
         _statusExtra = DescribeAdjust(_adjustPart, _adjustDef, v);
         MarkDirty();
-        if (v != before)
-        {
-            _adjustGestureChanged = true;
-            CommitChange(_adjustKey);
-        }
+        if (v != before) _adjustGestureChanged = true;   // B17：不逐次 CommitChange，松手统一记一步
         RequestRefresh();
     }
 
@@ -371,11 +376,7 @@ public sealed partial class MainPage
             MarkDirty();
             RequestRefresh();
         }
-        if (anyChanged)
-        {
-            _adjustGestureChanged = true;
-            CommitChange(_adjustKey);   // 拖回一点也替换同一栈顶；松手时再压入终态
-        }
+        if (anyChanged) _adjustGestureChanged = true;   // B17：拖回一点也不单独记步，松手时与本次手势合并为一步
     }
 
     /// <summary>松开：停掉连续拧，重建属性面板把数值刷新到位。</summary>

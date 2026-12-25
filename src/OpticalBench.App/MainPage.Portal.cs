@@ -337,6 +337,7 @@ public sealed partial class MainPage
             {
                 var info = _projectStore.Save(_currentProjectId, _currentProjectName ?? "未命名项目", _scene);
                 _currentProjectName = info.Name;
+                FlushGestureBeforeSave();  // A12：回到门户前自动保存，先让保存点对应落盘内容
                 MarkClean();               // 回到门户前自动保存：与显式保存一致，更新签名、标保存点、保留历史
                 MarkHistorySavePoint();
             }
