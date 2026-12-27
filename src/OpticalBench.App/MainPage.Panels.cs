@@ -133,16 +133,30 @@ public sealed partial class MainPage
         Grid.SetColumn(vis, 2);
         g.Children.Add(vis);
 
+        // B3：行内危险操作默认中性色，悬停 / 键盘聚焦时才变红。
+        // 颜色设在 TextBlock 上（不是 Button.Foreground）：Button 的 PointerOver 视觉状态会把
+        // ContentPresenter.Foreground 顶成主题色，盖掉 Button 上的本地 Foreground。
+        var delText = new TextBlock
+        {
+            Text = "删",
+            FontSize = fs200,
+            Foreground = TBrush("ObNeutralForeground3"),
+        };
         var del = new Button
         {
-            Content = "删",
+            Content = delText,
             FontSize = fs200,
             Padding = new Thickness(xs, 0, xs, 0),
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Foreground = TBrush("ObBrandForeground1"),
         };
         AutomationProperties.SetName(del, deleteTip);
+        ToolTipService.SetToolTip(del, deleteTip);
+        void SetDanger(bool hot) => delText.Foreground = TBrush(hot ? "ObBrandForeground1" : "ObNeutralForeground3");
+        del.PointerEntered += (_, _) => SetDanger(true);
+        del.PointerExited += (_, _) => SetDanger(del.FocusState != FocusState.Unfocused);
+        del.GotFocus += (_, _) => SetDanger(true);
+        del.LostFocus += (_, _) => SetDanger(del.IsPointerOver);
         del.Click += (_, _) => onDelete();
         Grid.SetColumn(del, 3);
         g.Children.Add(del);
@@ -172,24 +186,120 @@ public sealed partial class MainPage
 
     // ── 零件列表 ────────────────────────────────────────────────────────────
 
+    /// <summary>已展开的装配体根零件 id（默认折叠：显微预设 12 套 → 12 行组头，而不是 72 行零件平铺）。</summary>
+    private readonly HashSet<string> _expandedAssemblyGroups = new(StringComparer.Ordinal);
+
     private void RebuildPartList()
     {
         PartListHost.Children.Clear();
         PartCount.Text = _scene.Parts.Count.ToString(CultureInfo.InvariantCulture);
 
+        // B1：零件按装配体分组 —— ParentId 链最顶上的根零件为一套，同根的全部零件归一组。
+        var byRoot = new Dictionary<string, List<Part>>(StringComparer.Ordinal);
+        var rootOrder = new List<string>();
         foreach (var part in _scene.Parts)
         {
-            string state = part.ParentId is null ? "" : " · 已装";
-            PartListHost.Children.Add(EntityRow(
-                part.Name + state, KindBrush(part.Kind), part.Id == _selectedId, part.Visible,
-                () => Select(part.Id),
-                () => ToggleVisibility(part.Id),
-                () => DeleteEntity(part.Id),
-                "删除零件（挂在它上面的零件会留在原地）"));
+            string rootId = AssemblyResolver.RootOf(_scene, part.Id);
+            if (!byRoot.TryGetValue(rootId, out var members))
+            {
+                members = new List<Part>();
+                byRoot[rootId] = members;
+                rootOrder.Add(rootId);
+            }
+            members.Add(part);
+        }
+
+        int groupNo = 0;
+        foreach (var rootId in rootOrder)
+        {
+            var members = byRoot[rootId];
+            if (members.Count <= 1) AddPartRow(PartListHost, members[0]);   // 散件：仍是一行，不包组
+            else AddAssemblyGroup(++groupNo, rootId, members);
         }
     }
 
+    private void AddPartRow(StackPanel host, Part part)
+    {
+        string state = part.ParentId is null ? "" : " · 已装";
+        host.Children.Add(EntityRow(
+            part.Name + state, KindBrush(part.Kind), part.Id == _selectedId, part.Visible,
+            () => Select(part.Id),
+            () => ToggleVisibility(part.Id),
+            () => DeleteEntity(part.Id),
+            "删除零件（挂在它上面的零件会留在原地）"));
+    }
+
+    /// <summary>一套装配体（根零件 + 它的全部子零件）的折叠组：组头 + 可折叠的成员行。</summary>
+    private void AddAssemblyGroup(int index, string rootId, IReadOnlyList<Part> members)
+    {
+        double xs = (double)App.Current.Resources["ObSpacingXS"];
+        bool open = _expandedAssemblyGroups.Contains(rootId);
+
+        var chevron = new TextBlock
+        {
+            Text = open ? "▾" : "▸",
+            FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+            Foreground = TBrush("ObNeutralForeground3"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Width = 12,
+        };
+        var title = new TextBlock
+        {
+            Text = $"装配体 {index} · {members.Count} 件",
+            FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+            FontWeight = new FontWeight(600),
+            Foreground = TBrush("ObNeutralForeground2"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var grid = new Grid { ColumnSpacing = xs };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Children.Add(chevron);
+        Grid.SetColumn(title, 1);
+        grid.Children.Add(title);
+
+        var header = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = 28,
+            Padding = new Thickness(xs, 0, xs, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(4),
+        };
+        AutomationProperties.SetName(header, $"装配体 {index}（{members.Count} 件）");
+        ToolTipService.SetToolTip(header, "一套装配体（支架 → 接杆 → 镜架）：点击折叠 / 展开");
+
+        var body = new StackPanel { Visibility = open ? Visibility.Visible : Visibility.Collapsed };
+        header.Click += (_, _) =>
+        {
+            bool next = !_expandedAssemblyGroups.Contains(rootId);
+            if (next) _expandedAssemblyGroups.Add(rootId);
+            else _expandedAssemblyGroups.Remove(rootId);
+            chevron.Text = next ? "▾" : "▸";
+            body.Visibility = next ? Visibility.Visible : Visibility.Collapsed;
+        };
+        foreach (var part in members) AddPartRow(body, part);
+
+        PartListHost.Children.Add(header);
+        PartListHost.Children.Add(body);
+    }
+
     // ── 属性面板（数据驱动） ────────────────────────────────────────────────
+
+    // B2：可折叠子区块。GroupHeader 只打标记，FinalizePropSections 再统一包成「标题按钮 + 可折叠 body」。
+    private static readonly object PropSectionTag = new();
+    private readonly Dictionary<string, bool> _propSectionExpanded = new(StringComparer.Ordinal);
+
+    /// <summary>默认展开的区块：选中元件后位姿、参数直接可见（验收要求「不滚动即可看到」）。</summary>
+    private static bool PropSectionDefaultExpanded(string title) =>
+        title is "位姿" or "参数" or "平台底板" or "装配";
+
+    private bool IsPropSectionExpanded(string title) =>
+        _propSectionExpanded.TryGetValue(title, out var open) ? open : PropSectionDefaultExpanded(title);
 
     private TextBlock GroupHeader(string text) => new()
     {
@@ -197,9 +307,86 @@ public sealed partial class MainPage
         FontSize = (double)App.Current.Resources["ObFontSizeBase300"],
         FontWeight = new FontWeight(600),
         Foreground = TBrush("ObNeutralForeground2"),
+        Tag = PropSectionTag,
         Margin = new Thickness(0, (double)App.Current.Resources["ObSpacingS"], 0,
             (double)App.Current.Resources["ObSpacingXS"]),
     };
+
+    private void TogglePropSection(string title, TextBlock chevron, StackPanel body)
+    {
+        bool open = !IsPropSectionExpanded(title);
+        _propSectionExpanded[title] = open;
+        chevron.Text = open ? "▾" : "▸";
+        body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 把本轮 RebuildProps 摊平加进来的 GroupHeader + 后续内容包成「折叠标题按钮 + 可折叠 body」。
+    /// 折叠 / 展开只改 Visibility，不重建控件：正在输入的 NumberBox / TextBox 不会失焦、会话键也不会重置（A10）。
+    /// </summary>
+    private void FinalizePropSections()
+    {
+        var items = PropsHost.Children.ToList();
+        PropsHost.Children.Clear();
+
+        StackPanel? body = null;
+        foreach (var child in items)
+        {
+            if (child is TextBlock head && ReferenceEquals(head.Tag, PropSectionTag))
+            {
+                string title = head.Text;
+                bool open = IsPropSectionExpanded(title);
+                var chevron = new TextBlock
+                {
+                    Text = open ? "▾" : "▸",
+                    FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
+                    Foreground = TBrush("ObNeutralForeground3"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Width = 12,
+                };
+                var caption = new TextBlock
+                {
+                    Text = title,
+                    FontSize = (double)App.Current.Resources["ObFontSizeBase300"],
+                    FontWeight = new FontWeight(600),
+                    Foreground = TBrush("ObNeutralForeground2"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                var grid = new Grid { ColumnSpacing = (double)App.Current.Resources["ObSpacingXS"] };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.Children.Add(chevron);
+                Grid.SetColumn(caption, 1);
+                grid.Children.Add(caption);
+
+                var header = new Button
+                {
+                    Content = grid,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Height = 32,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0, (double)App.Current.Resources["ObSpacingS"], 0,
+                        (double)App.Current.Resources["ObSpacingXS"]),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = (CornerRadius)App.Current.Resources["ObCornerMedium"],
+                };
+                AutomationProperties.SetName(header, title);
+                AutomationProperties.SetHelpText(header, "点击折叠或展开这一块");
+
+                var sectionBody = new StackPanel { Visibility = open ? Visibility.Visible : Visibility.Collapsed };
+                header.Click += (_, _) => TogglePropSection(title, chevron, sectionBody);
+                PropsHost.Children.Add(header);
+                PropsHost.Children.Add(sectionBody);
+                body = sectionBody;
+                continue;
+            }
+            if (body is null) PropsHost.Children.Add(child);
+            else body.Children.Add(child);
+        }
+    }
 
     private StackPanel FieldRow(string label)
     {
@@ -228,17 +415,35 @@ public sealed partial class MainPage
         Margin = new Thickness(0, 0, 0, (double)App.Current.Resources["ObSpacingXS"]),
     });
 
-    private void ActionButton(string text, Action onClick)
+    private Button MakeActionButton(string text, Action onClick)
     {
         var b = new Button
         {
             Content = text,
             Height = (double)App.Current.Resources["ObHeightControl"],
-            Margin = new Thickness(0, 0, (double)App.Current.Resources["ObSpacingXS"], 0),
         };
         AutomationProperties.SetName(b, text);
         b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    private void ActionButton(string text, Action onClick)
+    {
+        var b = MakeActionButton(text, onClick);
+        b.Margin = new Thickness(0, 0, (double)App.Current.Resources["ObSpacingXS"], 0);
         PropsHost.Children.Add(b);
+    }
+
+    /// <summary>B2：并排的一组操作按钮（「从镜架取出」与「删除」）。</summary>
+    private void ActionButtonRow(params (string Text, Action OnClick)[] items)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = (double)App.Current.Resources["ObSpacingXS"],
+        };
+        foreach (var (text, onClick) in items) row.Children.Add(MakeActionButton(text, onClick));
+        PropsHost.Children.Add(row);
     }
 
     private void RebuildProps()
@@ -252,27 +457,47 @@ public sealed partial class MainPage
         if (part is null && el is null)
         {
             SelNameText.Text = string.Empty;
-            foreach (var tip in new[]
-            {
-                "左栏零件库按类别分开：单击放到桌面，也可以拖到桌面指定位置",
-                "装配：把零件拖到另一个兼容的零件上就装上去（接杆→套筒、镜架→接杆、光学件→镜架、压块→套筒、螺丝→压块）",
-                "光学件装到接杆上之后才参与光路追迹",
-                "点螺丝拧入 / 拧出；Esc 取消选中 · Delete 删除",
-            })
-                PropsHost.Children.Add(new TextBlock
-                {
-                    Text = tip,
-                    FontSize = (double)App.Current.Resources["ObFontSizeBase400"],
-                    Foreground = TBrush("ObNeutralForeground2"),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, (double)App.Current.Resources["ObSpacingS"]),
-                });
+            AddEmptyStateHint("\uE946", "点选：在左栏列表或 3D 视口里点一下元件");
+            AddEmptyStateHint("\uE713", "微调：拖动元件，或在右侧面板里改数值、角度");
+            AddEmptyStateHint("\uE7A7", "快捷键：Esc 取消选中 · Delete 删除 · Ctrl+Z 撤销");
             AddTableSection();
+            FinalizePropSections();
             return;
         }
 
         if (part is not null) BuildPartProps(part);
         else if (el is not null) BuildOpticProps(el);
+    }
+
+    /// <summary>B2：空态的一条带图标的短提示。</summary>
+    private void AddEmptyStateHint(string glyph, string text)
+    {
+        var row = new Grid
+        {
+            ColumnSpacing = (double)App.Current.Resources["ObSpacingS"],
+            Margin = new Thickness(0, 0, 0, (double)App.Current.Resources["ObSpacingS"]),
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontFamily = new FontFamily("Segoe Fluent Icons"),
+            FontSize = (double)App.Current.Resources["ObFontSizeBase300"],
+            Foreground = TBrush("ObNeutralForeground3"),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, (double)App.Current.Resources["ObSpacingXXS"], 0, 0),
+        });
+        var tip = new TextBlock
+        {
+            Text = text,
+            FontSize = (double)App.Current.Resources["ObFontSizeBase300"],
+            Foreground = TBrush("ObNeutralForeground2"),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        Grid.SetColumn(tip, 1);
+        row.Children.Add(tip);
+        PropsHost.Children.Add(row);
     }
 
     /// <summary>
@@ -354,8 +579,13 @@ public sealed partial class MainPage
         SelNameText.Text = part.Name;
         var state = _resolved?.Part(part.Id);
 
-        PropsHost.Children.Add(GroupHeader("名称"));
-        var nameBox = new TextBox { Text = part.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        // B2：「名称」与其它字段同一套对齐：标签在左（FieldRow），控件在右，不再单独占一个区块标题。
+        var nameBox = new TextBox
+        {
+            Text = part.Name,
+            Width = PropNumberWidth,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
         AutomationProperties.SetAutomationId(nameBox, "NameBox");
         // 同一输入会话（获得焦点到失焦）同 key：逐字输入只替换栈顶，整次改名 = 一步。
         string? nameEditKey = null;
@@ -367,7 +597,7 @@ public sealed partial class MainPage
             RebuildPartList();
             CommitChange(nameEditKey ??= NewGestureKey($"name:part:{part.Id}"));
         };
-        var nameRow = FieldRow("");
+        var nameRow = FieldRow("名称");
         nameRow.Children.Add(nameBox);
         PropsHost.Children.Add(nameRow);
 
@@ -501,6 +731,7 @@ public sealed partial class MainPage
 
         AddCoaxialGroupSection(part.Id);
         AddCageChainSection(part);
+        FinalizePropSections();
 
         if (part.ParentId is not null) ActionButton("拆下", DetachSelected);
         ActionButton("删除", () => DeleteEntity(part.Id));
@@ -776,8 +1007,13 @@ public sealed partial class MainPage
         SelNameText.Text = el.Name;
         var state = _resolved?.Optic(el.Id);
 
-        PropsHost.Children.Add(GroupHeader("名称"));
-        var nameBox = new TextBox { Text = el.Name, Height = (double)App.Current.Resources["ObHeightControl"] };
+        // B2：「名称」与其它字段同一套对齐：标签在左（FieldRow），控件在右。
+        var nameBox = new TextBox
+        {
+            Text = el.Name,
+            Width = PropNumberWidth,
+            Height = (double)App.Current.Resources["ObHeightControl"],
+        };
         AutomationProperties.SetAutomationId(nameBox, "NameBox");
         string? nameEditKey = null;
         nameBox.GotFocus += (_, _) => nameEditKey = NewGestureKey($"name:optic:{el.Id}");
@@ -789,7 +1025,7 @@ public sealed partial class MainPage
             RebuildElementList();
             CommitChange(nameEditKey ??= NewGestureKey($"name:optic:{el.Id}"));
         };
-        var nameRow = FieldRow("");
+        var nameRow = FieldRow("名称");
         nameRow.Children.Add(nameBox);
         PropsHost.Children.Add(nameRow);
 
@@ -799,16 +1035,17 @@ public sealed partial class MainPage
         {
             NoteLine($"装在：{mount.Name}");
             NoteLine(state?.Traced == true ? "已装到接杆上，参与追迹" : "镜架还没装到接杆上，暂时不追迹");
-            ActionButton("从镜架取出", DetachSelected);
+            // B2：「从镜架取出」与「删除」并排
+            ActionButtonRow(("从镜架取出", DetachSelected), ("删除", () => DeleteEntity(el.Id)));
         }
         else
         {
             NoteLine("还没装进镜架：把它拖到镜架上即可装配（装到接杆上之后才参与追迹）");
             AddMountSection(el);
             AddAutoMountSection(el);
+            // 删除也放在面板顶部：选中 3D 里的元件后不用回到左侧列表，这里直接删（Delete 键同样可用）
+            ActionButton("删除", () => DeleteEntity(el.Id));
         }
-        // 删除也放在面板顶部：选中 3D 里的元件后不用回到左侧列表，这里直接删（Delete 键同样可用）
-        ActionButton("删除", () => DeleteEntity(el.Id));
         AddCoaxialGroupSection(el.Id);
 
         // 位姿
@@ -875,6 +1112,7 @@ public sealed partial class MainPage
             };
             PropsHost.Children.Add(chk);
         }
+        FinalizePropSections();
     }
 
     /// <summary>已装到接杆上的光学件：高度 = 接杆在支架里的插入深度。</summary>

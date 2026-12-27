@@ -296,6 +296,7 @@ public sealed partial class MainPage
         PortalOverlay.Visibility = Visibility.Collapsed;
         ResetCamera();
         Refresh(true);
+        if (scene.Elements.Count > 0 || scene.Parts.Count > 0) CollapseLibraryForScene();
         UpdateProjectTitle();
         MarkClean();   // 打开 / 新建 / 导入后的初始状态是「已保存」
         ResetHistoryBaseline();   // 新建 / 打开 / 导入：清空历史，把当前（已解析的）场景记为基线

@@ -183,15 +183,23 @@ public sealed partial class MainPage : Page
     private bool IsDrawerOpen(LibraryGroup group) =>
         _drawerOpen.TryGetValue(group.Key, out var open) ? open : DefaultOpen(group.Key);
 
-    private void ToggleDrawer(string key)
+    private void SetDrawerOpen(string key, bool open)
     {
-        bool next = !(_drawerOpen.TryGetValue(key, out var open) ? open : DefaultOpen(key));
-        _drawerOpen[key] = next;
+        _drawerOpen[key] = open;
         if (_drawerRefs.TryGetValue(key, out var refs))
         {
-            refs.Chevron.Text = next ? "▾" : "▸";
-            refs.Body.Visibility = next ? Visibility.Visible : Visibility.Collapsed;
+            refs.Chevron.Text = open ? "▾" : "▸";
+            refs.Body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    private void ToggleDrawer(string key) =>
+        SetDrawerOpen(key, !(_drawerOpen.TryGetValue(key, out var open) ? open : DefaultOpen(key)));
+
+    /// <summary>B1：载入场景后自动折叠元件库（收起顶层抽屉）——把场景列表让回可视区，瓦片仍一点即开。</summary>
+    private void CollapseLibraryForScene()
+    {
+        foreach (var group in PartLibrary.Groups) SetDrawerOpen(group.Key, false);
     }
 
     /// <summary>零件库：分类抽屉（大类 → 子类），每个条目是一块带预览图的瓦片。</summary>
@@ -901,6 +909,7 @@ public sealed partial class MainPage : Page
             MarkDirty();
             ResetCamera();
             Refresh(true);
+            CollapseLibraryForScene();
             // 计数由 UpdateStatus() 固定拼一次，这里不再重复（P0-3 的预设路径，实机已验证）。
             _statusExtra = "已载入预设";
             UpdateStatus();
