@@ -85,6 +85,7 @@ public sealed partial class MainWindow : Window
                     SecondaryButtonText = "不保存",
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
+                    RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
                     XamlRoot = Page.DialogXamlRoot,
                 };
                 var result = await dialog.ShowAsync();
@@ -98,6 +99,7 @@ public sealed partial class MainWindow : Window
                     Title = "保存失败",
                     Content = "保存没有成功，当前修改还在。请重试保存，或选择「不保存」放弃修改。",
                     CloseButtonText = "返回",
+                    RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
                     XamlRoot = Page.DialogXamlRoot,
                 };
                 await failed.ShowAsync();

@@ -60,6 +60,12 @@ public partial class App : Application
         _ => Current.RequestedTheme == ApplicationTheme.Dark,
     };
 
+    /// <summary>
+    /// B7b：对话框用的应用主题。ContentDialog 在独立弹层里，不继承页面 RootGrid.RequestedTheme，
+    /// 必须显式指定；口径与 <see cref="IsDark"/> 相同（跟随系统 / 浅色 / 深色）。
+    /// </summary>
+    public ElementTheme DialogTheme => IsDark ? ElementTheme.Dark : ElementTheme.Light;
+
     /// <summary>主题变化时触发（XAML 侧由各页面自行设置 RequestedTheme）。</summary>
     public event EventHandler? ThemeChanged;
 

@@ -213,6 +213,7 @@ public sealed partial class MainPage
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
             XamlRoot = RootGrid.XamlRoot,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -249,6 +250,7 @@ public sealed partial class MainPage
             PrimaryButtonText = "确定",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
             XamlRoot = RootGrid.XamlRoot,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;

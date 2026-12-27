@@ -65,6 +65,12 @@ public sealed partial class MainPage : Page
     /// </summary>
     private readonly GeometryCache _geometryCache = new();
 
+    /// <summary>
+    /// 追迹结果 memo 缓存（B5）：按输入签名（scene.Elements + TraceOptions + 贴图）复用上一次 TraceResult。
+    /// 只保留最近一条；内容签名，无需每次刷新清空。场景整体替换处 Clear 释放旧结果。
+    /// </summary>
+    private readonly TraceCache _traceCache = new();
+
     // 指针拖动时的合并刷新：一帧内多次移动只跑一次 Refresh(false)。
     private bool _refreshQueued;
     private bool _rebuildingRenderer;
@@ -96,6 +102,14 @@ public sealed partial class MainPage : Page
     private Windows.Foundation.Point _pressPoint;
     private Windows.Foundation.Point _orbitLast;
     private Vector3 _dragDropWorld;                 // 最近一次实体拖动的落点（每帧 Refresh 里更新装配高亮用）
+
+    // B6：悬停拾取节流（只用于 Viewport_PointerMoved 的空闲分支）。距上次悬停拾取不足 16 ms 的移动
+    // 只记下最后一点，由一次性定时器补一次尾随拾取，保证停在原地时高亮仍是最新位置。
+    private const long HoverPickIntervalMs = 16;
+    private long _hoverPickTick;
+    private Windows.Foundation.Point _hoverPendingPoint;
+    private bool _hoverPickPending;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hoverPickTimer;
 
     // 从零件库拖到桌面
     private string? _pendingLibraryKey;
@@ -936,6 +950,7 @@ public sealed partial class MainPage : Page
     private void ResetCamera()
     {
         _camera = new CameraState();
+        _traceCache.Clear();   // B5：载入预设 / 打开（新建 / 导入）后场景整体替换，释放旧追迹结果
         var scene = SceneGeometry.Build(_scene, new GeometryOptions
         {
             IsDark = App.CurrentApp.IsDark,
@@ -943,14 +958,30 @@ public sealed partial class MainPage : Page
             ShowIncidentRays = _showInc,
             ShowEmissionRays = _showEm,
         }, _geometryCache);
-        var (center, radius) = SceneBounds(scene);
-        _camera.Target = center;
-        _camera.Distance = FitDistance(radius);
+        // B4：载入预设 / 打开项目的自动取景按元件包围盒（不含台面）贴合视场，元件才能占满视口。
+        FitElementsCamera(scene);
         _host?.SetScene(scene, _camera);
     }
 
-    /// <summary>元件 + 零件（网格，排除光束）的包围盒中心与包围球半径。</summary>
-    private static (Vector3 Center, float Radius) SceneBounds(RenderScene scene)
+    /// <summary>「适应」用的整板包围盒中心与包围球半径：元件 + 零件（网格，排除光束）+ 台面。</summary>
+    private static (Vector3 Center, float Radius) SceneBounds(RenderScene scene) => BoundsOf(scene, includeTable: true);
+
+    /// <summary>元件 + 零件（网格，排除光束）的包围盒中心与包围球半径；<paramref name="includeTable"/> 为真时把台面矩形也算进去。</summary>
+    private static (Vector3 Center, float Radius) BoundsOf(RenderScene scene, bool includeTable)
+    {
+        var (min, max) = ExtentsOf(scene, includeTable);
+        if (float.IsPositiveInfinity(min.X)) return (Vector3.Zero, 600f);
+        var center = (min + max) / 2f;
+        float radius = 0f;
+        foreach (float x in new[] { min.X, max.X })
+            foreach (float y in new[] { min.Y, max.Y })
+                foreach (float z in new[] { min.Z, max.Z })
+                    radius = MathF.Max(radius, (new Vector3(x, y, z) - center).Length());
+        return (center, MathF.Max(radius, 100f));
+    }
+
+    /// <summary>元件 + 零件（网格，排除光束）的轴对齐包围盒；<paramref name="includeTable"/> 为真时把台面矩形也算进去。</summary>
+    private static (Vector3 Min, Vector3 Max) ExtentsOf(RenderScene scene, bool includeTable)
     {
         float minX = float.PositiveInfinity, minY = float.PositiveInfinity, minZ = float.PositiveInfinity;
         float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity, maxZ = float.NegativeInfinity;
@@ -965,27 +996,71 @@ public sealed partial class MainPage : Page
             }
         }
         // 台面是程序化网格（不在 scene.Meshes 里），但「适应」要看到整块底板 → 把它的矩形也算进包围盒
-        if (scene.Table is { } table)
+        if (includeTable && scene.Table is { } table)
         {
             float hx = table.SizeX * 0.5f, hy = table.SizeY * 0.5f;
             minX = MathF.Min(minX, -hx); maxX = MathF.Max(maxX, hx);
             minY = MathF.Min(minY, -hy); maxY = MathF.Max(maxY, hy);
             minZ = MathF.Min(minZ, -table.Thickness); maxZ = MathF.Max(maxZ, 0f);
         }
-        if (float.IsPositiveInfinity(minX)) return (Vector3.Zero, 600f);
-        var center = new Vector3((minX + maxX) / 2f, (minY + maxY) / 2f, (minZ + maxZ) / 2f);
-        float radius = 0f;
-        foreach (float x in new[] { minX, maxX })
-            foreach (float y in new[] { minY, maxY })
-                foreach (float z in new[] { minZ, maxZ })
-                    radius = MathF.Max(radius, (new Vector3(x, y, z) - center).Length());
-        return (center, MathF.Max(radius, 100f));
+        return (new Vector3(minX, minY, minZ), new Vector3(maxX, maxY, maxZ));
+    }
+
+    /// <summary>
+    /// B4：按当前相机朝向，把元件（网格顶点）都框进水平 / 垂直视场所需的最小距离（×1.1 余量）。
+    /// 水平半视角 = atan(tan(垂直半视角) × 宽高比)；逐顶点取两个方向所需距离的最大值。
+    /// </summary>
+    private float FitDistanceForElements(RenderScene scene, Vector3 center)
+    {
+        var forward = CameraMath.Forward(_camera);
+        var right = Vector3.Cross(forward, Vector3.UnitZ);
+        if (right.LengthSquared() < 1e-12f) right = Vector3.UnitX;
+        right = Vector3.Normalize(right);
+        var up = Vector3.Normalize(Vector3.Cross(right, forward));
+        float fov = Math.Clamp(_camera.FovDeg, 1f, 170f) * (MathF.PI / 180f);
+        float aspect = Viewport.ActualHeight > 0 ? (float)(Viewport.ActualWidth / Viewport.ActualHeight) : 1f;
+        if (!(aspect > 0f) || float.IsInfinity(aspect)) aspect = 1f;
+        float tanV = MathF.Max(1e-4f, MathF.Tan(fov / 2f));
+        float tanH = tanV * aspect;
+        float need = 0f;
+        foreach (var mesh in scene.Meshes)
+        {
+            if (string.Equals(mesh.Tag, "beam", StringComparison.Ordinal)) continue;
+            foreach (var p in mesh.Positions)
+            {
+                var o = p - center;
+                float oz = Vector3.Dot(o, forward);
+                need = MathF.Max(need, MathF.Abs(Vector3.Dot(o, right)) / tanH - oz);
+                need = MathF.Max(need, MathF.Abs(Vector3.Dot(o, up)) / tanV - oz);
+            }
+        }
+        return (float)Math.Clamp(need * 1.1f, 200d, 12000d);
     }
 
     private float FitDistance(float radius)
     {
         float fov = Math.Clamp(_camera.FovDeg, 1f, 170f) * (MathF.PI / 180f);
-        return (float)Math.Clamp(radius / MathF.Max(0.1f, MathF.Sin(fov / 2f)) * 1.1f, 200d, 12000d);
+        // B4：同时约束垂直与水平视场（水平半视角 = atan(tan(垂直半视角) × 宽高比)），取较小者免得左右被裁。
+        float aspect = Viewport.ActualHeight > 0 ? (float)(Viewport.ActualWidth / Viewport.ActualHeight) : 1f;
+        if (!(aspect > 0f) || float.IsInfinity(aspect)) aspect = 1f;
+        float halfV = fov / 2f;
+        float halfH = MathF.Atan(MathF.Tan(halfV) * aspect);
+        float half = MathF.Min(halfV, halfH);
+        return (float)Math.Clamp(radius / MathF.Max(0.1f, MathF.Sin(half)) * 1.1f, 200d, 12000d);
+    }
+
+    /// <summary>B4：把相机设到元件包围盒的取景（目标点 + 贴合视场的距离）；空场景回退到 600 的兜底半径。</summary>
+    private void FitElementsCamera(RenderScene scene)
+    {
+        var (min, max) = ExtentsOf(scene, includeTable: false);
+        if (float.IsPositiveInfinity(min.X))
+        {
+            _camera.Target = Vector3.Zero;
+            _camera.Distance = FitDistance(600f);
+            return;
+        }
+        _camera.Target = (min + max) / 2f;
+        _camera.Distance = FitDistanceForElements(scene, _camera.Target);
     }
 
     private void ApplyCamera()
@@ -1003,6 +1078,14 @@ public sealed partial class MainPage : Page
         ApplyCamera();
     }
 
+    /// <summary>B4：视角预设的取景——按元件包围盒（不含台面）取景。</summary>
+    private void FitElementsView()
+    {
+        if (_renderScene is null) return;
+        FitElementsCamera(_renderScene);
+        ApplyCamera();
+    }
+
     private void ViewPreset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button b) return;
@@ -1015,7 +1098,7 @@ public sealed partial class MainPage : Page
             case "fit": FitView(); return;
             default: return;
         }
-        FitView();
+        FitElementsView();   // B4：四个视角预设按元件包围盒取景；「适应」（case "fit"）仍是整板的 FitView
     }
 
     private void Viewport_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -1117,7 +1200,7 @@ public sealed partial class MainPage : Page
                 MaxSegments = 48,
                 Patterns = PatternBinder.Build(traced),
             };
-            _trace = RayTracer.Trace(traced, options);
+            _trace = TraceCache.TraceCached(traced, options, _traceCache);   // B5：按输入签名复用上次追迹结果
             _traceMs = sw.Elapsed.TotalMilliseconds;
 
             var hits = new Dictionary<string, GeometryHitSides>(StringComparer.Ordinal);
@@ -1175,7 +1258,7 @@ public sealed partial class MainPage : Page
             : "";
         StatusText.Text = $"显示：{mode} · {rays} 条光线 · {seg} 段 · 追迹 {_traceMs:0.0}ms{warning}";
         // 警示色取现有品牌红 token，不硬编码颜色（P0-4 统一后它也是强调色）。
-        StatusText.Foreground = (Brush)App.Current.Resources[truncated ? "ObBrandForeground1" : "ObNeutralForeground3"];
+        StatusText.Foreground = TBrush(truncated ? "ObBrandForeground1" : "ObNeutralForeground3");   // B7b：按页面主题解析
 
         int untraced = _resolved?.Optics.Values.Count(o => !o.Traced) ?? 0;
         string pending = untraced > 0 ? $" · {untraced} 个还没装到接杆上（不追迹）" : "";
@@ -1473,8 +1556,7 @@ public sealed partial class MainPage : Page
             }
             default:
             {
-                var hoverTag = PickAt(p);
-                SetCursor(hoverTag is null ? InputSystemCursorShape.Arrow : InputSystemCursorShape.Hand);
+                HoverPick(p);   // B6：悬停路径 16 ms 节流（其它路径仍直调 PickAt）
                 break;
             }
         }
@@ -1714,6 +1796,48 @@ public sealed partial class MainPage : Page
         float ndcX = 2f * (float)p.X / w - 1f;
         float ndcY = 1f - 2f * (float)p.Y / h;
         return Renderer.Pick(_renderScene, _camera, ndcX, ndcY, w / h);
+    }
+
+    /// <summary>
+    /// B6：悬停拾取节流。距上次悬停拾取不足 16 ms 的移动先记下最后一点，
+    /// 由一次性定时器在间隔结束时补一次尾随拾取（停在原地时高亮仍落在最新位置）。
+    /// 只由 Viewport_PointerMoved 的 default（悬停）分支调用，按下 / 拖动 / 滚轮 / 右键不经过这里。
+    /// </summary>
+    private void HoverPick(Windows.Foundation.Point p)
+    {
+        long now = Environment.TickCount64;
+        if (now - _hoverPickTick >= HoverPickIntervalMs)
+        {
+            _hoverPickTick = now;
+            _hoverPickPending = false;
+            ApplyHoverPick(p);
+            return;
+        }
+
+        _hoverPendingPoint = p;
+        _hoverPickPending = true;
+        if (_hoverPickTimer is null)
+        {
+            _hoverPickTimer = DispatcherQueue.CreateTimer();
+            _hoverPickTimer.Interval = TimeSpan.FromMilliseconds(HoverPickIntervalMs);
+            _hoverPickTimer.IsRepeating = false;
+            _hoverPickTimer.Tick += (_, _) =>
+            {
+                if (!_hoverPickPending) return;
+                _hoverPickPending = false;
+                if (!_ready || _mode != DragMode.None) return;   // 期间进入拖动 / 已退出：不抢光标
+                _hoverPickTick = Environment.TickCount64;
+                ApplyHoverPick(_hoverPendingPoint);
+            };
+        }
+        _hoverPickTimer.Stop();
+        _hoverPickTimer.Start();
+    }
+
+    private void ApplyHoverPick(Windows.Foundation.Point p)
+    {
+        var hoverTag = PickAt(p);
+        SetCursor(hoverTag is null ? InputSystemCursorShape.Arrow : InputSystemCursorShape.Hand);
     }
 
     private void SetCursor(InputSystemCursorShape shape)
@@ -2012,6 +2136,7 @@ public sealed partial class MainPage : Page
             Content = "清空所有光学件与零件？",
             PrimaryButtonText = "确定",
             CloseButtonText = "取消",
+            RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
             XamlRoot = RootGrid.XamlRoot,
         };
         var result = await dialog.ShowAsync();
