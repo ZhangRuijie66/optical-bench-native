@@ -1249,15 +1249,7 @@ public sealed class Renderer : IDisposable
             }
         }
 
-        // ---- 3) 光线：屏幕空间粗线，深度测试开、深度写关 ----
-        if (raySegs > 0 && _lineVB is not null && _lineIB is not null)
-        {
-            BindLinePipeline(ctx, _dsDepthRead, _isDark ? _bsAdditive : _bsPremul);
-            // 光线：每段 2 个四边形（柔光晕 + 实线），先光晕后实线
-            ctx.DrawIndexed((uint)(raySegs * 2 * 6), 0, 0);
-        }
-
-        // ---- 4) 透明通道：按质心距离从远到近排序（玻璃与光束体积一起排），深度测试开、不写深度 ----
+        // ---- 3) 透明通道：按质心距离从远到近排序（玻璃与光束体积一起排），深度测试开、不写深度 ----
         // 每个网格按材质选择混合：光束体积与光线一致（深色 One/One 加法、浅色 One/InvSrcAlpha 预乘普通混合），
         // 其余透明网格（玻璃）保持直通 alpha（SrcAlpha/InvSrcAlpha）。着色器里 Beam 输出预乘 alpha。
         if (_transparentScratch.Count > 0)
@@ -1285,6 +1277,16 @@ public sealed class Renderer : IDisposable
                 ctx.OMSetBlendState(isBeam ? (_isDark ? _bsAdditive : _bsPremul) : _bsAlpha);
                 DrawMesh(gm);
             }
+        }
+
+        // ---- 4) 光线：屏幕空间粗线，在透明通道之后绘制，深度测试开、深度写关 ----
+        // 光线只依赖不透明通道写入的深度缓冲做遮挡判断；移到透明通道之后，
+        // 浅色主题下光线在玻璃 / 光束前方时不会被半透明层压暗，不透明物体的遮挡关系不变。
+        if (raySegs > 0 && _lineVB is not null && _lineIB is not null)
+        {
+            BindLinePipeline(ctx, _dsDepthRead, _isDark ? _bsAdditive : _bsPremul);
+            // 光线：每段 2 个四边形（柔光晕 + 实线），先光晕后实线
+            ctx.DrawIndexed((uint)(raySegs * 2 * 6), 0, 0);
         }
 
         // ---- 5) 选中高亮：台面光环 + 线框，深度测试关闭，始终可见 ----
@@ -1455,8 +1457,20 @@ public sealed class Renderer : IDisposable
     // 拾取
     // ============================================================================================
 
+    /// <summary>按 <see cref="MeshPart.Positions"/> 数组引用缓存的世界坐标 AABB（位姿变化重建数组即自动失效）。</summary>
+    private static readonly ConditionalWeakTable<Vector3[], MeshBounds> _pickBounds = new();
+
+    private sealed class MeshBounds
+    {
+        public Vector3 Min;
+        public Vector3 Max;
+        public float Pad;
+        /// <summary>顶点含非有限坐标时不做预筛，回退到逐三角形求交。</summary>
+        public bool Valid;
+    }
+
     /// <summary>
-    /// 在最近一次渲染的视口比例下拾取：对 <see cref="RenderScene.Meshes"/> 做射线-三角形求交（Möller–Trumbore），
+    /// 在最近一次渲染的视口比例下拾取：先用每块网格的世界坐标 AABB 预筛，再对命中的网格做射线-三角形求交（Möller–Trumbore），
     /// 返回最近命中部件的 <see cref="MeshPart.Tag"/>；命中台面或空白返回 null。
     /// <see cref="MeshPart.IsPickable"/> 为 false 的网格（如光束体积）不参与求交，不会挡住其后的元件。
     /// </summary>
@@ -1487,6 +1501,8 @@ public sealed class Renderer : IDisposable
             var mesh = meshes[m];
             if (mesh is null || mesh.Tag is null || !mesh.IsPickable) continue;
             var pos = mesh.Positions;
+            var bounds = _pickBounds.GetValue(pos, static p => ComputeBounds(p));
+            if (bounds.Valid && !IntersectAabb(origin, dir, bounds)) continue;
             var idx = mesh.Indices;
             for (int i = 0; i + 2 < idx.Length; i += 3)
             {
@@ -1505,6 +1521,53 @@ public sealed class Renderer : IDisposable
         if (tableT < bestT - 1e-4f) return null;
         if (bestTag is "table") return null;
         return bestTag;
+    }
+
+    /// <summary>计算世界坐标 AABB；外扩量覆盖 RayTriangle 的重心/浮点容差，非有限坐标则标记不预筛。</summary>
+    private static MeshBounds ComputeBounds(Vector3[] pos)
+    {
+        if (pos.Length == 0) return new MeshBounds();
+        Vector3 min = pos[0], max = pos[0];
+        for (int i = 1; i < pos.Length; i++)
+        {
+            min = Vector3.Min(min, pos[i]);
+            max = Vector3.Max(max, pos[i]);
+        }
+        bool finite =
+            float.IsFinite(min.X) && float.IsFinite(min.Y) && float.IsFinite(min.Z) &&
+            float.IsFinite(max.X) && float.IsFinite(max.Y) && float.IsFinite(max.Z);
+        return new MeshBounds
+        {
+            Min = min,
+            Max = max,
+            Pad = 1e-3f + (max - min).Length() * 1e-4f,
+            Valid = finite,
+        };
+    }
+
+    /// <summary>保守的射线-AABB 求交（slab 法）；不相交则整块网格可跳过三角形循环。</summary>
+    private static bool IntersectAabb(Vector3 origin, Vector3 dir, MeshBounds bounds)
+    {
+        float tmin = 1e-5f, tmax = float.PositiveInfinity;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float o = axis == 0 ? origin.X : axis == 1 ? origin.Y : origin.Z;
+            float d = axis == 0 ? dir.X : axis == 1 ? dir.Y : dir.Z;
+            float lo = (axis == 0 ? bounds.Min.X : axis == 1 ? bounds.Min.Y : bounds.Min.Z) - bounds.Pad;
+            float hi = (axis == 0 ? bounds.Max.X : axis == 1 ? bounds.Max.Y : bounds.Max.Z) + bounds.Pad;
+            if (MathF.Abs(d) < 1e-9f)
+            {
+                if (o < lo || o > hi) return false;
+                continue;
+            }
+            float t1 = (lo - o) / d;
+            float t2 = (hi - o) / d;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmin > tmax) return false;
+        }
+        return true;
     }
 
     /// <summary>Möller–Trumbore 射线-三角形求交（双面）。</summary>
