@@ -6,6 +6,7 @@ using OpticalBench.Core.Model;
 using OpticalBench.Core.Patterns;
 using OpticalBench.Core.Render;
 using OpticalBench.Core.Theme;
+using OpticalBench.Core.Tracing;
 
 namespace OpticalBench.Core.Geometry;
 
@@ -205,6 +206,52 @@ internal static class GeometrySignature
             }
         Bool(sb, isDark);
         Table(sb, table);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// 追迹输入签名（<see cref="TraceCache"/> 用）。
+    /// <para>
+    /// <c>RayTracer.Trace</c> 只读 <c>scene.Elements</c>（按顺序：可见光源依次发射，其余元件按顺序作为 optics）
+    /// 与 <see cref="TraceOptions"/>（<c>PreparedElement.Prepare</c> 另读 <c>options.Patterns</c>），
+    /// 不读零件与台面。因此这里按顺序写出每个元件的全部字段与参数袋，再写出全部选项与贴图内容。
+    /// </para>
+    /// <para>
+    /// 不写零件 / 台面是刻意的：追迹不读它们，写进去只会让底板尺寸变化之类无关改动白白多追迹一次。
+    /// 若将来 <c>RayTracer</c> 开始读零件或台面，<b>必须</b>同步在这里补上，否则缓存会静默返回陈旧结果。
+    /// </para>
+    /// </summary>
+    public static string TraceInputs(Scene scene, TraceOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var sb = new StringBuilder(1024);
+        Tag(sb, "T");
+        Num(sb, scene.Elements.Count);
+        foreach (var el in scene.Elements) ElementCore(sb, el);
+
+        Tag(sb, "opt");
+        Num(sb, options.MaxSegments);
+        Num(sb, options.MaxLength);
+        Num(sb, options.MaxSplits);
+        Bool(sb, options.Dispersion);
+        Bool(sb, options.CollectElementHits);
+        Num(sb, options.MaxPaths);
+
+        if (options.Patterns is null)
+        {
+            Tag(sb, "pat:null");
+        }
+        else
+        {
+            Tag(sb, "pat");
+            foreach (var key in options.Patterns.Keys.OrderBy(k => k, StringComparer.Ordinal))
+            {
+                Str(sb, key);
+                Texture(sb, options.Patterns[key]);
+            }
+        }
         return sb.ToString();
     }
 
