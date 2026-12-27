@@ -118,6 +118,7 @@ public sealed partial class MainPage
             Title = title,
             Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
             CloseButtonText = "好",
+            RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
             XamlRoot = RootGrid.XamlRoot,
         };
         await dialog.ShowAsync();
@@ -151,6 +152,7 @@ public sealed partial class MainPage
             PrimaryButtonText = "下载并更新",
             CloseButtonText = "稍后",
             DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = App.CurrentApp.DialogTheme,   // B7b：对话框跟随应用主题
             XamlRoot = RootGrid.XamlRoot,
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
