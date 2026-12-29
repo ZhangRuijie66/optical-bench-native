@@ -14,7 +14,7 @@
   <ItemGroup>
     <!-- 预设数据以嵌入资源随程序集分发，便携版不依赖外部文件 -->
     <EmbeddedResource Include="Presets\presets.json" LogicalName="OpticalBench.Core.Presets.presets.json" />
-    <!-- Thorlabs 官方 STEP 转换模型包（38 个模型 / 约 25 万三角形），与网站 assets/thorlabs 同源 -->
+    <!-- Thorlabs 官方 STEP 转换模型包（53 个模型条目 / 约 48.5 万三角形），与网站 assets/thorlabs 同源 -->
     <EmbeddedResource Include="Assets\Thorlabs\models.json" LogicalName="OpticalBench.Core.Assets.Thorlabs.models.json" />
     <EmbeddedResource Include="Assets\Thorlabs\models.bin" LogicalName="OpticalBench.Core.Assets.Thorlabs.models.bin" />
   </ItemGroup>

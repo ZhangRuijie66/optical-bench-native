@@ -142,7 +142,7 @@
                                    Foreground="{ThemeResource ObNeutralForeground2}"
                                    Margin="0,0,0,8" />
                         <TextBlock Text="单击放到桌面 · 拖到桌面指定位置 · 拖到零件上装配"
-                                   FontSize="{ThemeResource ObFontSizeBase100}"
+                                   FontSize="{ThemeResource ObFontSizeBase200}"
                                    Foreground="{ThemeResource ObNeutralForeground3}"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
                         <StackPanel x:Name="LibraryHost" Margin="0,0,0,12" />

@@ -210,8 +210,8 @@ public class UpdaterTests
             UpdateJournal.WriteApplying(target, backup, new[] { c });
             Assert.True(File.Exists(UpdateJournal.JournalPath));
 
-            bool recovered = UpdateRecovery.TryRecoverPending(_ => { }, out string detail);
-            Assert.True(recovered);
+            RecoveryOutcome recovered = UpdateRecovery.TryRecoverPending(_ => { }, out string detail);
+            Assert.Equal(RecoveryOutcome.Recovered, recovered);
             Assert.Contains("恢复", detail);
             Assert.Equal("old-a", File.ReadAllText(a));
             Assert.False(File.Exists(c), "恢复后应删掉本次新增的文件");
@@ -231,7 +231,7 @@ public class UpdaterTests
         UpdateJournal.RootOverride = root;
         try
         {
-            Assert.False(UpdateRecovery.TryRecoverPending(_ => { }, out string detail));
+            Assert.Equal(RecoveryOutcome.None, UpdateRecovery.TryRecoverPending(_ => { }, out string detail));
             Assert.Equal(string.Empty, detail);
         }
         finally
@@ -257,8 +257,32 @@ public class UpdaterTests
             File.WriteAllText(UpdateJournal.JournalPath,
                 "{\"State\":\"applying\",\"TargetDir\":\"" + target.Replace("\\", "\\\\") +
                 "\",\"BackupRoot\":\"" + outside.Replace("\\", "\\\\") + "\",\"NewFiles\":[]}");
-            Assert.False(UpdateRecovery.TryRecoverPending(_ => { }, out _));
+            Assert.Equal(RecoveryOutcome.Failed, UpdateRecovery.TryRecoverPending(_ => { }, out _));
             Assert.False(File.Exists(Path.Combine(target, "a.txt")));
+            Assert.True(File.Exists(UpdateJournal.JournalPath), "恢复失败时必须保留 journal，交给下次启动再试");
+        }
+        finally
+        {
+            UpdateJournal.RootOverride = null;
+        }
+    }
+
+    [Fact]
+    public void Recovery_MissingBackup_ReportsFailureAndKeepsJournal()
+    {
+        // 备份被人删掉 / 从未写成：绝不能当成「已恢复」继续更新，必须 Failed 且保留 journal。
+        using var t = new TempTree("recover-missing-backup");
+        string root = t.Dir("backups");
+        string target = t.Dir("target");
+        File.WriteAllText(Path.Combine(target, "a.txt"), "half-updated");
+        UpdateJournal.RootOverride = root;
+        try
+        {
+            UpdateJournal.WriteApplying(target, Path.Combine(root, "20260101-999999"), Array.Empty<string>());
+            Assert.Equal(RecoveryOutcome.Failed, UpdateRecovery.TryRecoverPending(_ => { }, out string detail));
+            Assert.Contains("备份目录不存在", detail);
+            Assert.True(File.Exists(UpdateJournal.JournalPath));
+            Assert.Equal("half-updated", File.ReadAllText(Path.Combine(target, "a.txt")));
         }
         finally
         {

@@ -30,9 +30,22 @@ public partial class App : Application
     {
         try
         {
-            var dir = @"D:\光学\optical-bench-native\artifacts";
+            // 崩溃日志写 %LOCALAPPDATA%\OpticalBench\logs：不能硬编码开发机路径
+            // （发布版在别人机器上写 D:\光学\... 会失败，等于完全没有日志）。
+            string dir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "OpticalBench", "logs");
             System.IO.Directory.CreateDirectory(dir);
-            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "crash.txt"),
+            string path = System.IO.Path.Combine(dir, "crash.txt");
+            // 简单轮转：超过 512 KB 就把旧日志挪成 crash.old.txt，避免无限增长。
+            try
+            {
+                var info = new System.IO.FileInfo(path);
+                if (info.Exists && info.Length > 512 * 1024)
+                    System.IO.File.Copy(path, System.IO.Path.Combine(dir, "crash.old.txt"), overwrite: true);
+            }
+            catch { /* 轮转失败不影响写日志 */ }
+            System.IO.File.AppendAllText(path,
                 $"=== {tag} ===\n{ex}\n\n");
         }
         catch { /* ignore */ }

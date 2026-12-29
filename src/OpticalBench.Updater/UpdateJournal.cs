@@ -63,51 +63,78 @@ internal static class UpdateJournal
     }
 }
 
+/// <summary>恢复尝试的三种结果。</summary>
+internal enum RecoveryOutcome
+{
+    /// <summary>没有未完成的更新（无日志，或日志不是 applying）。</summary>
+    None,
+
+    /// <summary>已从备份恢复，journal 已删除。</summary>
+    Recovered,
+
+    /// <summary>存在未完成的更新但无法恢复（备份缺失 / 为空 / 路径异常 / 拷贝失败）；journal 保留。</summary>
+    Failed,
+}
+
 /// <summary>下次启动检测未完成的更新（journal 仍为 applying）并从备份恢复目标目录。</summary>
 internal static class UpdateRecovery
 {
-    public static bool TryRecoverPending(Action<string> log, out string detail)
+    /// <summary>
+    /// 返回 <see cref="RecoveryOutcome.Failed"/> 时，调用方**必须中止**本次更新：
+    /// 安装目录处于未知的半更新状态，再往上叠加一次替换只会让问题更难收拾。
+    /// </summary>
+    public static RecoveryOutcome TryRecoverPending(Action<string> log, out string detail)
     {
         detail = string.Empty;
-        if (!UpdateJournal.TryRead(out UpdateJournalEntry? data) || data is null) return false;
+        if (!UpdateJournal.TryRead(out UpdateJournalEntry? data) || data is null) return RecoveryOutcome.None;
         if (!string.Equals(data.State, UpdateJournal.StateApplying, StringComparison.Ordinal))
         {
             UpdateJournal.Delete();
-            return false;
+            return RecoveryOutcome.None;
         }
         if (string.IsNullOrWhiteSpace(data.BackupRoot) || string.IsNullOrWhiteSpace(data.TargetDir))
         {
             log("发现未完成的更新日志但内容不完整，已丢弃。");
             UpdateJournal.Delete();
-            return false;
+            return RecoveryOutcome.None;
         }
 
         string backupRoot = Path.GetFullPath(data.BackupRoot);
         string backupsRoot = Path.GetFullPath(UpdateJournal.BackupsRoot);
         if (!backupRoot.StartsWith(backupsRoot, StringComparison.OrdinalIgnoreCase))
         {
-            log("更新日志中的备份目录不在预期位置，拒绝恢复：" + backupRoot);
-            return false;
+            detail = "更新日志中的备份目录不在预期位置，拒绝恢复：" + backupRoot;
+            log(detail);
+            return RecoveryOutcome.Failed;
+        }
+        if (!Directory.Exists(backupRoot))
+        {
+            detail = "备份目录不存在，无法自动恢复：" + backupRoot;
+            log(detail);
+            return RecoveryOutcome.Failed;
+        }
+        if (!Directory.EnumerateFiles(backupRoot, "*", SearchOption.AllDirectories).Any())
+        {
+            detail = "备份目录为空，无法自动恢复：" + backupRoot;
+            log(detail);
+            return RecoveryOutcome.Failed;
         }
 
         try
         {
             int restored = 0;
-            if (Directory.Exists(backupRoot))
+            foreach (string f in Directory.EnumerateFiles(backupRoot, "*", SearchOption.AllDirectories))
             {
-                foreach (string f in Directory.EnumerateFiles(backupRoot, "*", SearchOption.AllDirectories))
+                string rel = Path.GetRelativePath(backupRoot, f);
+                string dst = Path.Combine(data.TargetDir, rel);
+                string? parent = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                if (File.Exists(dst))
                 {
-                    string rel = Path.GetRelativePath(backupRoot, f);
-                    string dst = Path.Combine(data.TargetDir, rel);
-                    string? parent = Path.GetDirectoryName(dst);
-                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                    if (File.Exists(dst))
-                    {
-                        try { File.SetAttributes(dst, FileAttributes.Normal); } catch { }
-                    }
-                    File.Copy(f, dst, overwrite: true);
-                    restored++;
+                    try { File.SetAttributes(dst, FileAttributes.Normal); } catch { }
                 }
+                File.Copy(f, dst, overwrite: true);
+                restored++;
             }
             int removed = 0;
             foreach (string nf in data.NewFiles)
@@ -126,13 +153,13 @@ internal static class UpdateRecovery
             UpdateJournal.Delete();
             detail = $"检测到未完成的更新，已从备份恢复 {restored} 个文件并移除 {removed} 个新增文件。";
             log(detail);
-            return true;
+            return RecoveryOutcome.Recovered;
         }
         catch (Exception ex)
         {
             detail = "从备份恢复失败：" + ex.Message;
             log(detail);
-            return false;
+            return RecoveryOutcome.Failed;
         }
     }
 }

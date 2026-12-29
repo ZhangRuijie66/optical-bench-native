@@ -89,8 +89,26 @@ public static class Program
         Log($"开始：pid={Environment.ProcessId} zip={zipPath} target={targetDir} digest={digest} minFreeBytes={opt.MinFreeBytes}");
 
         // 0a) 先检查上次是否有未完成的更新（强杀 / 断电导致 journal 残留）：有就先从备份恢复。
-        try { UpdateRecovery.TryRecoverPending(Log, out _); }
-        catch (Exception rex) { Log("恢复检测出错（忽略，继续本次更新）：" + rex.Message); }
+        //     恢复失败必须中止本次更新——安装目录处于未知状态，再叠加一次替换只会更糟。
+        try
+        {
+            RecoveryOutcome recovery = UpdateRecovery.TryRecoverPending(Log, out string recoveryDetail);
+            if (recovery == RecoveryOutcome.Failed)
+            {
+                Log("错误：上次更新未完成且无法自动恢复，已中止本次更新：" + recoveryDetail);
+                return Fail(opt, log, "上次更新未完成且无法自动恢复：" + recoveryDetail, ExitFailure,
+                    relaunch: true,
+                    lead: "上次更新没有正常结束，备份也无法自动恢复，已中止本次更新。安装目录可能不完整，建议重新下载安装包覆盖安装。",
+                    note: "备份目录：" + UpdateJournal.BackupsRoot);
+            }
+        }
+        catch (Exception rex)
+        {
+            Log("恢复检测出错，已中止本次更新：" + rex.Message);
+            return Fail(opt, log, "检查上次未完成更新时出错，已中止：" + rex.Message, ExitFailure,
+                relaunch: true,
+                lead: "无法确认上次更新是否完整结束，已中止本次更新。安装目录未被改动，原来的版本仍可正常使用。");
+        }
 
         // 0) 等主进程退出（最多 opt.WaitSeconds 秒）。超时/出错一律中止并保留原状，不进入半更新状态。
         try
