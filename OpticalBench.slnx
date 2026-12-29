@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpticalBench.Core.Tests/OpticalBench.Core.Tests.csproj" />
+    <Project Path="tests/OpticalBench.Updater.Tests/OpticalBench.Updater.Tests.csproj" />
   </Folder>
 </Solution>

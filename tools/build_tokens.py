@@ -560,6 +560,32 @@ def emit_csharp(tokens: dict) -> str:
     return "\n".join(lines)
 
 
+def generated_outputs(tokens: dict) -> list[tuple[Path, str]]:
+    """本脚本负责写出的全部生成物（路径 + 期望内容）。"""
+    return [
+        (ROOT / "docs" / "tokens.json", json.dumps(tokens, ensure_ascii=False, indent=2)),
+        (ROOT / "src" / "OpticalBench.App" / "Themes" / "Tokens.g.xaml", emit_xaml(tokens)),
+        (ROOT / "src" / "OpticalBench.Core" / "Theme" / "ScenePalette.g.cs", emit_csharp(tokens)),
+    ]
+
+
+def check_generated_sync(tokens: dict) -> list[str]:
+    """
+    生成物与源是否同步：把「若现在重跑本脚本会写出的内容」与磁盘上的文件逐字符比对（忽略行尾差异）。
+    只验对比度而不验生成物，会让「改了 token 源却忘了重新生成」这种漂移悄悄进入发布包。
+    """
+    problems: list[str] = []
+    for path, expected in generated_outputs(tokens):
+        rel = path.relative_to(ROOT)
+        if not path.exists():
+            problems.append(f"缺少生成物：{rel}")
+            continue
+        actual = path.read_text(encoding="utf-8")
+        if actual.replace("\r\n", "\n").rstrip("\n") != expected.replace("\r\n", "\n").rstrip("\n"):
+            problems.append(f"生成物与源不一致：{rel}（重跑 python tools/build_tokens.py）")
+    return problems
+
+
 def main() -> int:
     tokens = build_tokens()
     ok, rows = check(tokens)
@@ -592,7 +618,16 @@ def main() -> int:
               f"{core_theme / 'ScenePalette.g.cs'}")
 
     print(f"\n总计 {len(rows)} 项，{'全部达标' if ok else '存在不达标项'}")
-    return 0 if ok else 1
+
+    sync_problems = check_generated_sync(tokens)
+    if sync_problems:
+        print("\n生成物同步校验")
+        for p in sync_problems:
+            print("  [FAIL] " + p)
+    else:
+        print(f"\n生成物同步校验：{len(generated_outputs(tokens))} 个文件与源一致")
+
+    return 0 if (ok and not sync_problems) else 1
 
 
 if __name__ == "__main__":

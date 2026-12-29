@@ -7,7 +7,8 @@ namespace OpticalBench.Updater;
 
 /// <summary>
 /// 替换前的磁盘空间预检。按卷统计峰值需求：
-///   目标卷 = 安装新文件（解压后大小） + 备份将要被覆盖的旧文件 + 更新包本身 + 安全余量；
+///   目标卷 = 安装新文件（解压后大小） + 更新包本身 + 安全余量；
+///   备份卷 = 备份将要被覆盖的旧文件 + 已有历史备份 + 安全余量（备份在 %LOCALAPPDATA%，可能不在目标卷）；
 ///   临时卷 = 解压出的临时文件 + 安全余量；
 ///   若临时目录与安装目录在同一卷，两项会累加（解压期间临时文件与安装目录新文件同时存在）。
 /// 不够就返回 false 并给出带明细的中文原因，调用方在动任何目标文件之前中止。
@@ -21,18 +22,21 @@ internal static class DiskSpaceGuard
         public ulong TempExtract;
         public ulong NewFiles;
         public ulong Backup;
+        public ulong History;
         public ulong Zip;
         public ulong Reserve;
 
-        public ulong Total => SatAdd(SatAdd(SatAdd(SatAdd(TempExtract, NewFiles), Backup), Zip), Reserve);
+        public ulong Total => SatAdd(SatAdd(SatAdd(SatAdd(SatAdd(TempExtract, NewFiles), Backup), History), Zip), Reserve);
     }
 
-    public static bool Check(string zipPath, string? tempDir, string targetDir, ulong reserveBytes, Action<string> log, out string error)
+    public static bool Check(string zipPath, string? tempDir, string targetDir, string backupDir, ulong reserveBytes, Action<string> log, out string error)
     {
         error = string.Empty;
         try
         {
             string targetFull = Path.GetFullPath(targetDir);
+            string backupFull = Path.GetFullPath(backupDir);
+            string backupParent = Path.GetDirectoryName(backupFull.TrimEnd('\\', '/')) ?? backupFull;
 
             // 待安装文件清单（相对路径 + 解压后大小）：解压前取自 zip 目录，解压后取自实际临时文件。
             var items = new List<(string Rel, ulong Size)>();
@@ -99,28 +103,46 @@ internal static class DiskSpaceGuard
 
             var tv = GetVolume(targetRoot);
             tv.NewFiles = SatAdd(tv.NewFiles, newBytes);
-            tv.Backup = SatAdd(tv.Backup, backupBytes);
             tv.Zip = SatAdd(tv.Zip, zipBytes);
+
+            // 备份落在 %LOCALAPPDATA%\OpticalBench\updater-backups\<时间戳>，按备份所在卷计；
+            // 同一备份根目录下已存在的历史备份（更新成功后才清理）也要算进需求。
+            var bv = GetVolume(NormalizeRoot(backupFull));
+            bv.Backup = SatAdd(bv.Backup, backupBytes);
+            ulong historyBytes = 0;
+            try
+            {
+                if (Directory.Exists(backupParent))
+                {
+                    foreach (string f in Directory.EnumerateFiles(backupParent, "*", SearchOption.AllDirectories))
+                    {
+                        try { historyBytes = SatAdd(historyBytes, (ulong)new FileInfo(f).Length); } catch { }
+                    }
+                }
+            }
+            catch { }
+            bv.History = SatAdd(bv.History, historyBytes);
 
             var tmpv = GetVolume(tempRoot);
             tmpv.TempExtract = SatAdd(tmpv.TempExtract, newBytes);
 
             foreach (var v in volumes.Values) v.Reserve = reserveBytes;
 
-            log($"磁盘空间预检（{(tempDir is null ? "按更新包目录估算" : "按实际解压结果")}）：待安装 {items.Count} 个文件，解压后 {FormatBytes(newBytes)}，需备份旧文件 {FormatBytes(backupBytes)}，更新包 {FormatBytes(zipBytes)}，安全余量 {FormatBytes(reserveBytes)}。");
+            log($"磁盘空间预检（{(tempDir is null ? "按更新包目录估算" : "按实际解压结果")}）：待安装 {items.Count} 个文件，解压后 {FormatBytes(newBytes)}，需备份旧文件 {FormatBytes(backupBytes)}，已有历史备份 {FormatBytes(historyBytes)}，更新包 {FormatBytes(zipBytes)}，安全余量 {FormatBytes(reserveBytes)}。");
 
             foreach (var v in volumes.Values)
             {
                 ulong free = GetFreeBytes(v.Root, targetFull);
                 ulong need = v.Total;
                 log($"  卷 {v.Root}：可用 {FormatBytes(free)}，需求 {FormatBytes(need)}" +
-                    $"（解压临时文件 {FormatBytes(v.TempExtract)} + 安装新文件 {FormatBytes(v.NewFiles)} + 备份旧文件 {FormatBytes(v.Backup)} + 更新包 {FormatBytes(v.Zip)} + 安全余量 {FormatBytes(v.Reserve)}）");
+                    $"（解压临时文件 {FormatBytes(v.TempExtract)} + 安装新文件 {FormatBytes(v.NewFiles)} + 备份旧文件 {FormatBytes(v.Backup)} + 历史备份 {FormatBytes(v.History)} + 更新包 {FormatBytes(v.Zip)} + 安全余量 {FormatBytes(v.Reserve)}）");
                 if (free < need)
                 {
                     var parts = new List<string>();
                     if (v.TempExtract > 0) parts.Add("解压临时文件 " + FormatBytes(v.TempExtract));
                     if (v.NewFiles > 0) parts.Add("安装新文件 " + FormatBytes(v.NewFiles));
                     if (v.Backup > 0) parts.Add("备份旧文件 " + FormatBytes(v.Backup));
+                    if (v.History > 0) parts.Add("历史备份 " + FormatBytes(v.History));
                     if (v.Zip > 0) parts.Add("更新包 " + FormatBytes(v.Zip));
                     if (v.Reserve > 0) parts.Add("安全余量 " + FormatBytes(v.Reserve));
                     error = $"磁盘空间不足：卷 {v.Root} 可用 {FormatBytes(free)}，至少需要 {FormatBytes(need)}（{string.Join(" + ", parts)}）。";

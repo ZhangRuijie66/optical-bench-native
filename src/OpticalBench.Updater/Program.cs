@@ -39,19 +39,42 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        var opt = UpdateOptions.Parse(args);
-        if (opt.Error is not null)
+        UpdateOptions? opt = null;
+        try
         {
-            // 参数都不对也要让用户看见：能拉起 --restart 就拉起，否则至少弹提示（写日志尽力而为）。
-            string badLog = opt.LogPath ?? string.Empty;
-            UpdateLog.Append(badLog, "错误：" + opt.Error);
-            try { Console.Error.WriteLine("OpticalBench.Updater: " + opt.Error); } catch { }
-            return Fail(opt, badLog, "更新器参数错误：" + opt.Error, ExitFailure,
-                relaunch: true,
-                lead: "更新没有开始，安装目录未被改动，原来的版本仍可正常使用。");
-        }
+            opt = UpdateOptions.Parse(args);
+            if (opt.Error is not null)
+            {
+                // 参数都不对也要让用户看见：能拉起 --restart 就拉起，否则至少弹提示（写日志尽力而为）。
+                string badLog = opt.LogPath ?? string.Empty;
+                UpdateLog.Append(badLog, "错误：" + opt.Error);
+                try { Console.Error.WriteLine("OpticalBench.Updater: " + opt.Error); } catch { }
+                return Fail(opt, badLog, "更新器参数错误：" + opt.Error, ExitFailure,
+                    relaunch: true,
+                    lead: "更新没有开始，安装目录未被改动，原来的版本仍可正常使用。");
+            }
 
-        return Run(opt);
+            return Run(opt);
+        }
+        catch (Exception ex)
+        {
+            // D6 兜底：任何未捕获异常（畸形参数、预检抛错等）都走统一失败出口，
+            // 绝不让更新器「悄悄消失」而用户看不到任何提示。
+            try
+            {
+                string log = opt?.LogPath ?? string.Empty;
+                UpdateLog.Append(log, "未捕获异常：" + ex);
+                try { Console.Error.WriteLine("OpticalBench.Updater: " + ex); } catch { }
+                return Fail(opt ?? new UpdateOptions(), log, "更新器内部错误：" + ex.Message, ExitFailure,
+                    relaunch: opt is not null && !string.IsNullOrWhiteSpace(opt.RestartPath),
+                    lead: "更新已中止，安装目录未被替换，原来的版本仍可正常使用。",
+                    relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
+            }
+            catch
+            {
+                return ExitFailure;
+            }
+        }
     }
 
     /// <summary>核心流程（独立出来便于测试/阅读）。</summary>
@@ -64,6 +87,10 @@ public static class Program
         string digest = opt.DigestText;
 
         Log($"开始：pid={Environment.ProcessId} zip={zipPath} target={targetDir} digest={digest} minFreeBytes={opt.MinFreeBytes}");
+
+        // 0a) 先检查上次是否有未完成的更新（强杀 / 断电导致 journal 残留）：有就先从备份恢复。
+        try { UpdateRecovery.TryRecoverPending(Log, out _); }
+        catch (Exception rex) { Log("恢复检测出错（忽略，继续本次更新）：" + rex.Message); }
 
         // 0) 等主进程退出（最多 opt.WaitSeconds 秒）。超时/出错一律中止并保留原状，不进入半更新状态。
         try
@@ -134,7 +161,8 @@ public static class Program
         Log("校验通过。");
 
         // 2) 磁盘空间预检（解压前，按 zip 目录估算）。不够就失败并保留原状，不写任何文件。
-        if (!DiskSpaceGuard.Check(zipPath, tempDir: null, targetDir, opt.MinFreeBytes, Log, out string diskError))
+        string backupRoot = Path.Combine(UpdateJournal.BackupsRoot, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+        if (!DiskSpaceGuard.Check(zipPath, tempDir: null, targetDir, backupRoot, opt.MinFreeBytes, Log, out string diskError))
         {
             Log("错误：磁盘空间预检未通过，未改动任何文件：" + diskError);
             return Fail(opt, log, diskError, ExitFailure,
@@ -145,7 +173,6 @@ public static class Program
 
         // 3) 解压到临时目录（%TEMP% 下独立目录——失败也不污染 target）。
         string tempDir = Path.Combine(Path.GetTempPath(), "OpticalBench.Update." + Guid.NewGuid().ToString("N"));
-        string backupRoot = Path.Combine(targetDir, BackupDirName, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         try
         {
             Directory.CreateDirectory(tempDir);
@@ -160,7 +187,7 @@ public static class Program
             }
 
             // 3b) 替换前按实际解压结果再查一次磁盘空间（可用空间可能在解压期间变化）。
-            if (!DiskSpaceGuard.Check(zipPath, tempDir, targetDir, opt.MinFreeBytes, Log, out diskError))
+            if (!DiskSpaceGuard.Check(zipPath, tempDir, targetDir, backupRoot, opt.MinFreeBytes, Log, out diskError))
             {
                 Log("错误：替换前磁盘空间复核未通过，未改动安装目录：" + diskError);
                 return Fail(opt, log, diskError, ExitFailure,
@@ -173,11 +200,21 @@ public static class Program
             try
             {
                 UpdateTransaction.PreflightTarget(tempDir, targetDir, Log);
+                // 写更新日志（State=applying）后再动目标文件：若中途强杀 / 断电，下次启动可据此从备份恢复。
+                var newFiles = new List<string>();
+                foreach (string src in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = Path.GetRelativePath(tempDir, src);
+                    string dst = Path.Combine(Path.GetFullPath(targetDir), rel);
+                    if (!File.Exists(dst)) newFiles.Add(dst);
+                }
+                UpdateJournal.WriteApplying(targetDir, backupRoot, newFiles);
                 UpdateTransaction.Apply(tempDir, targetDir, backupRoot, Log);
             }
             catch (UpdateAbortedException aex)
             {
                 Log("错误：更新前检查未通过，未改动安装目录：" + aex.Message);
+                UpdateJournal.Delete();
                 return Fail(opt, log, aex.Message, ExitFailure,
                     relaunch: true,
                     lead: "更新已中止，安装目录未被改动，原来的版本仍可正常使用。",
@@ -188,25 +225,38 @@ public static class Program
                 Log("错误：" + uex.Message + (uex.RollbackOk ? "（已回滚）" : "（回滚未完全成功）"));
                 if (uex.RollbackOk)
                 {
+                    UpdateJournal.Delete();
                     return Fail(opt, log, "替换文件失败，已自动回滚到更新前的版本：" + uex.OriginalMessage, ExitFailure,
                         relaunch: true,
                         lead: "更新失败，已回滚到更新前的版本，原版本仍可正常使用。",
                         relaunchOkText: "已重新启动更新前的应用，可以继续使用。");
                 }
+                // 回滚未完全成功：安装目录可能半新半旧，**不再自动拉起**可能损坏的应用；
+                // 保留 journal，下次启动时由 UpdateRecovery 尝试从备份恢复。
                 return Fail(opt, log,
                     "替换文件失败，且自动回滚未完全成功：" + uex.OriginalMessage +
                     (string.IsNullOrWhiteSpace(uex.RollbackDetail) ? "" : "；回滚问题：" + uex.RollbackDetail), ExitFailure,
-                    relaunch: true,
-                    lead: "更新失败，安装目录可能不完整。旧文件备份已保留，请按提示恢复或重新下载完整安装包覆盖安装。",
+                    relaunch: false,
+                    lead: "更新失败，安装目录可能不完整，已停止自动重启以免运行损坏的程序。旧文件备份已保留，请按提示恢复或重新下载完整安装包覆盖安装。",
                     note: "旧文件备份目录：" + uex.BackupRoot,
-                    relaunchOkText: "已尝试重新启动应用。");
+                    relaunchNote: "未自动启动应用：请先恢复或重新安装后再打开。");
             }
 
             Log("更新完成。备份在：" + backupRoot);
+            UpdateJournal.Delete();
+            UpdateJournal.PruneOldBackups(backupRoot);   // 只保留最近一份备份
+            // 清理旧版本留在安装目录内的 .update-backup（只清理，不动其他文件）。
+            try
+            {
+                string legacy = Path.Combine(targetDir, BackupDirName);
+                if (Directory.Exists(legacy)) Directory.Delete(legacy, recursive: true);
+            }
+            catch { }
         }
         catch (Exception ex)
         {
             Log("错误：" + ex.Message);
+            UpdateJournal.Delete();
             return Fail(opt, log, "更新过程中出错：" + ex.Message, ExitFailure,
                 relaunch: true,
                 lead: "更新已中止，安装目录未被替换，原来的版本仍可正常使用。",
@@ -242,7 +292,8 @@ public static class Program
     /// <paramref name="relaunch"/> 为 false 表示主进程仍在运行（超时），不重复拉起。
     /// </summary>
     private static int Fail(UpdateOptions opt, string log, string reason, int exitCode, bool relaunch, string lead,
-        string? note = null, string relaunchOkText = "已重新启动更新前的应用，可以继续使用。", string relaunchAliveText = "原程序仍在运行，无需重新打开。")
+        string? note = null, string relaunchOkText = "已重新启动更新前的应用，可以继续使用。", string relaunchAliveText = "原程序仍在运行，无需重新打开。",
+        string? relaunchNote = null)
     {
         UpdateLog.Append(log, "失败（退出码 " + exitCode + "）：" + reason);
         try { Console.Error.WriteLine("OpticalBench.Updater: " + reason); } catch { }
@@ -256,7 +307,7 @@ public static class Program
                 relaunchLine = "自动重新启动应用失败：" + launchError +
                     (string.IsNullOrWhiteSpace(opt.RestartPath) ? "。" : "。请手动启动：" + opt.RestartPath + "。");
         }
-        else relaunchLine = relaunchAliveText;
+        else relaunchLine = relaunchNote ?? relaunchAliveText;
 
         var sb = new StringBuilder();
         sb.AppendLine(lead);

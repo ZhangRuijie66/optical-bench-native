@@ -48,7 +48,11 @@ public sealed partial class MainPage
             return;
         }
 
-        PortalFooter.Text = $"项目目录：{_projectStore.RootDirectory}　·　共 {projects.Count} 个项目　·　版本 v{AppVersion.Current}";
+        string footer = $"项目目录：{_projectStore.RootDirectory}　·　共 {projects.Count} 个项目　·　版本 v{AppVersion.Current}";
+        // D6：上次更新没有正常结束（journal 残留）时明确告诉用户，而不是让「程序怪怪的」无从解释。
+        if (UpdateJournalStore.HasPendingApplying())
+            footer += "　·　⚠ 上次更新未正常结束：再次检查更新时会自动从备份恢复；若程序异常，请下载安装包覆盖安装";
+        PortalFooter.Text = footer;
 
         if (projects.Count == 0)
         {

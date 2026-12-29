@@ -69,7 +69,10 @@ powershell -ExecutionPolicy Bypass -File tools\publish.ps1
 
 - 门户页有「检查更新」按钮（每次进门户也会静默查一次 GitHub Releases 的 latest；有新版时按钮就变成「发现新版本 vX.Y.Z，点此更新」）。
 - 比较语义化版本（`OpticalBench.Core.Updates.AppVersion.Current` 对 release 的 `tag_name`）；新版本弹更新说明，点「下载并更新」→ 下载 `OpticalBench-win-x64-*.zip` 到 `%LOCALAPPDATA%\OpticalBench\updates` → **App 内先用该 release 资产自带的 `digest` 做 SHA-256 fail-closed 校验**（缺 digest / 校验失败 / 格式不对一律停止更新并提示）→ 把与 App 同级的单文件更新器 `OpticalBench.Updater.exe` 复制到临时目录并按契约启动（`--zip --target --digest --restart --wait-pid --log`）→ 本进程退出（置 `App.SuppressClosePrompt`，不弹未保存确认）→ 更新器自行校验、解压（防路径穿越）、覆盖安装目录（失败回滚）并重启 App。开发构建（`bin\` 下）只下载不覆盖；**找不到更新器时只提示「请到发布页手动下载安装」，不替换任何文件**（v1.0.0 的包因此拿不到自动更新，见下节）。
-- 发版：改 `AppVersion.Current`（与 csproj 的 `<Version>`）→ 提交推送 → `pwsh tools\release.ps1 -Version 1.0.1 -Notes "…"`（跑 publish -Zip、打 tag、`gh release create` 上传；脚本会先校验 zip 里必须同时有 `OpticalBench.Updater.exe` 与 `OpticalBench.App.exe`，否则拒绝发版）。
+- 发版（CI 唯一路径）：改 `AppVersion.Current`（与 csproj 的 `<Version>`）、写 `docs/release-notes/v<版本>.md` → 提交并推送 `main` → 打 tag 并推送：`git tag -a v1.8.0 -m "v1.8.0"` 与 `git push origin v1.8.0`。
+  CI 的 `verify` 先跑构建 / 全部测试 / token 与生成物同步校验，`release` 再校验「tag 指向的提交在 main 上」，
+  通过后由 `tools/release.ps1 -SkipPush` 构建便携包并上传 GitHub Release（自动成为 latest）。
+  不要在本地直接跑 `tools\release.ps1` 发版——它会与 CI 的发版作业重复创建 Release。
 
 ---
 
@@ -102,7 +105,9 @@ OpticalBench.slnx
 │  ├─ OpticalBench.Render/          D3D11 渲染层（Vortice + SwapChainPanel 宿主 + 离屏渲染）
 │  └─ OpticalBench.App/             WinUI 3 界面（XAML + 视图模型 + 主题资源）
 │     └─ Assets/previews/           元件预览缩略图（<型号>.dark.png / <型号>.light.png，共 120 张）
-├─ tests/OpticalBench.Core.Tests/   xUnit：模型 / 存档 / 预设 / 物理引擎
+├─ tests/
+│  ├─ OpticalBench.Core.Tests/      xUnit：模型 / 存档 / 预设 / 物理引擎 / 更新日志
+│  └─ OpticalBench.Updater.Tests/   xUnit：更新器命令行解析 / 磁盘预检 / 替换回滚 / 崩溃恢复
 ├─ tools/
 │  ├─ build_tokens.py               设计 token 单一可信源 → tokens.json / Tokens.g.xaml / ScenePalette.g.cs
 │  ├─ make_icon.py                  应用图标生成
@@ -169,7 +174,7 @@ python tools\build_tokens.py --check
 
 自由装配层另有 `AssemblyPartsTests`（旧模型转换前后位姿一致、装到接杆上才追迹、装配规则与占位、
 接杆滑动范围、压块/螺丝状态机、螺丝落点精确在孔阵上、拧出后悬浮不消失、拖放目标搜索、存档往返），
-当前合计 501 项全通过（含 v1.7.0 新增的 `TraceCacheTests` 20 项：追迹缓存按输入签名命中 / Clear 失效，位姿、参数、顺序、可见性、`TraceOptions` 与贴图内容任一变化即未命中，命中结果与直算一致；v1.6.0 新增的 `ReviewFixesV160Tests` 13 项：A13 跨种类换型号 Core 守卫、A14 同族换型号保留同义调节量、D9 未装镜架导出 `mount=none`、D10 死代码清理；v1.5.0 新增的 `ReviewFixesV150Tests` 12 项：A7 只读存档签名不改场景、A10 同一输入会话合并回写不增步数、A11 保存点随分支 / 容量维护与撤销还原不被对孔改写、B8 可动座随背光侧翻转、B9 五轴 Y 偏移计入高度口径、B10 换型号守卫与参数清理、B11 可动座 `#cell` 不是调节角色；以及 v1.4.0 新增的 `SceneHistoryTests` 撤销/重做快照栈、`CoaxialGroupRotationDriftTests` 整组旋转漂移、`SaveSignatureDirtyTests` 存档签名脏判定、`NewMountsTests` 新镜架接线、`CubeInsertTests` / `CubeInsertRemovalTests` 插片装配、`FiveAxisKnobTests` 五轴旋钮、`FiveAxisZTests` 五轴 Z 平移、`FiveAxisXYTests` 五轴 X/Y 平移与可动座、`TracingGuardTests` 追迹截断标志与 NaN 守卫、`GeometryCacheTests` 几何 memo 缓存、`RemovePartTests` 删除零件回填坐标、`UpdateTests` 更新包完整性校验与安全解压、`ProjectStoreTests` / `SceneJsonTests` 存档原子写与读档降级；`AdjustmentTests`：每颗螺丝各动各的自由度、量程与反向步进、追迹位姿跟随、位移台/旋转台、滑环调焦、锁紧与锁环、同轴联动/不误拖/对齐共同光轴、螺丝角色标签；`AutoMountTests`：光源壳体托架按轴线判距离、拖到空接杆自动配镜架并追迹、已有镜架的接杆不重复配、16 种库条目都有装得下自己的默认镜架、自动配架后对齐共同光轴；`TableSizeTests`：底板尺寸钳制、存档往返/旧档默认、几何层读 Scene.Table、孔阵随尺寸变化、大底板才够得到的孔位能拧入、光束裁剪盒随底板放大；`ProjectStoreTests`：空目录/新建/带件计数/往返不改散件、保存刷新时间与计数、改名、删除、损坏文件跳过与按修改时间排序、目录里的原始存档当项目、id 防穿越、新格式带 table 不被当旧档转换、打开不存在项目报错；`CoaxialSystemTests`：同轴的装配体自动认成同伴、不同高就不算、编组打标 / 解散 / 并入、组号存档往返、联动开关默认关且随存档；编组后位移只保留沿轴分量（AlongAxis 投影）、整组绕竖直轴旋转 90° 位置与 yaw 一起转、接杆支架锁着时转不动；笼板同轴成链、横向偏了 / 规格不同不成链、共享长杆只由第一块画、笼杆伸出量调大调小几何跟着变）。
+当前合计 516 项全通过（含 v1.8.0 新增的更新器测试 12 项 `UpdaterTests`（命令行解析、磁盘空间预检、替换成功与备份范围、目标被占用时回滚并清理临时文件、只读目标干净中止、journal 崩溃恢复、越界备份目录拒绝、只保留最近一份备份）与 `UpdateJournalTests` 3 项（applying 可读 / 删除后消失、损坏日志视为无、非 applying 不算未完成）；v1.7.0 新增的 `TraceCacheTests` 20 项：追迹缓存按输入签名命中 / Clear 失效，位姿、参数、顺序、可见性、`TraceOptions` 与贴图内容任一变化即未命中，命中结果与直算一致；v1.6.0 新增的 `ReviewFixesV160Tests` 13 项：A13 跨种类换型号 Core 守卫、A14 同族换型号保留同义调节量、D9 未装镜架导出 `mount=none`、D10 死代码清理；v1.5.0 新增的 `ReviewFixesV150Tests` 12 项：A7 只读存档签名不改场景、A10 同一输入会话合并回写不增步数、A11 保存点随分支 / 容量维护与撤销还原不被对孔改写、B8 可动座随背光侧翻转、B9 五轴 Y 偏移计入高度口径、B10 换型号守卫与参数清理、B11 可动座 `#cell` 不是调节角色；以及 v1.4.0 新增的 `SceneHistoryTests` 撤销/重做快照栈、`CoaxialGroupRotationDriftTests` 整组旋转漂移、`SaveSignatureDirtyTests` 存档签名脏判定、`NewMountsTests` 新镜架接线、`CubeInsertTests` / `CubeInsertRemovalTests` 插片装配、`FiveAxisKnobTests` 五轴旋钮、`FiveAxisZTests` 五轴 Z 平移、`FiveAxisXYTests` 五轴 X/Y 平移与可动座、`TracingGuardTests` 追迹截断标志与 NaN 守卫、`GeometryCacheTests` 几何 memo 缓存、`RemovePartTests` 删除零件回填坐标、`UpdateTests` 更新包完整性校验与安全解压、`ProjectStoreTests` / `SceneJsonTests` 存档原子写与读档降级；`AdjustmentTests`：每颗螺丝各动各的自由度、量程与反向步进、追迹位姿跟随、位移台/旋转台、滑环调焦、锁紧与锁环、同轴联动/不误拖/对齐共同光轴、螺丝角色标签；`AutoMountTests`：光源壳体托架按轴线判距离、拖到空接杆自动配镜架并追迹、已有镜架的接杆不重复配、16 种库条目都有装得下自己的默认镜架、自动配架后对齐共同光轴；`TableSizeTests`：底板尺寸钳制、存档往返/旧档默认、几何层读 Scene.Table、孔阵随尺寸变化、大底板才够得到的孔位能拧入、光束裁剪盒随底板放大；`ProjectStoreTests`：空目录/新建/带件计数/往返不改散件、保存刷新时间与计数、改名、删除、损坏文件跳过与按修改时间排序、目录里的原始存档当项目、id 防穿越、新格式带 table 不被当旧档转换、打开不存在项目报错；`CoaxialSystemTests`：同轴的装配体自动认成同伴、不同高就不算、编组打标 / 解散 / 并入、组号存档往返、联动开关默认关且随存档；编组后位移只保留沿轴分量（AlongAxis 投影）、整组绕竖直轴旋转 90° 位置与 yaw 一起转、接杆支架锁着时转不动；笼板同轴成链、横向偏了 / 规格不同不成链、共享长杆只由第一块画、笼杆伸出量调大调小几何跟着变）。
 
 ## 重新生成元件预览图
 

@@ -10,7 +10,7 @@
     <AssemblyName>OpticalBench.Updater</AssemblyName>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
 
     <!--
       更新器发布形态：self-contained + 单文件。
@@ -28,6 +28,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OpticalBench.Core\OpticalBench.Core.csproj" />
+  </ItemGroup>
+
+  <!-- 更新器的回滚与磁盘空间预检需要端到端测试（tests/OpticalBench.Updater.Tests）。 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpticalBench.Updater.Tests" />
   </ItemGroup>
 
 </Project>

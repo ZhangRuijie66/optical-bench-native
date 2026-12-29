@@ -100,6 +100,20 @@ jobs:
         with:
           python-version: '3.11'
 
+      # 发版只能从 main 上的提交发出：任意分支 / 任意历史提交打个 v* tag 就自动建 Release 并成为 latest，
+      # 会让未经门禁的历史版本覆盖当前主线。这里在动任何发布步骤之前先校验。
+      - name: 校验 tag 指向 main 历史
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git fetch --no-tags origin main
+          $tagCommit = $env:GITHUB_SHA
+          git merge-base --is-ancestor $tagCommit FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) {
+            throw "tag $env:GITHUB_REF_NAME 指向的提交 $tagCommit 不在 main 上，拒绝发版。"
+          }
+          Write-Host "tag $env:GITHUB_REF_NAME 指向的提交在 main 上，可以发版。"
+
       - name: 构建便携包并发布 GitHub Release
         shell: pwsh
         env:
