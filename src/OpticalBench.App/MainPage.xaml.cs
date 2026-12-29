@@ -183,7 +183,13 @@ public sealed partial class MainPage : Page
     private readonly Dictionary<string, bool> _drawerOpen = new(StringComparer.Ordinal);
 
     /// <summary>已建好的抽屉：折叠时直接改可见性与箭头，不重建整列（避免滚动位置被重置）。</summary>
-    private readonly Dictionary<string, (FrameworkElement Body, TextBlock Chevron)> _drawerRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (FrameworkElement Body, TextBlock Chevron, TextBlock Count)> _drawerRefs = new(StringComparer.Ordinal);
+
+    /// <summary>库瓦片（按条目 Key）：搜索过滤时只改可见性，不重建整列（预览图不会重新加载）。</summary>
+    private readonly Dictionary<string, FrameworkElement> _tileRefs = new(StringComparer.Ordinal);
+
+    /// <summary>左栏搜索框的当前关键字（空表示不过滤）。</summary>
+    private string _filter = string.Empty;
 
     /// <summary>默认展开状态：只有「光学元件」默认展开；子抽屉默认展开，只有 16 根透镜套管的抽屉默认收起。</summary>
     private static bool DefaultOpen(string key) => key switch
@@ -216,13 +222,89 @@ public sealed partial class MainPage : Page
         foreach (var group in PartLibrary.Groups) SetDrawerOpen(group.Key, false);
     }
 
+    /// <summary>「收起」：折叠全部装配体（散件仍是一行，不受影响）。</summary>
+    private void PartsCollapseButton_Click(object sender, RoutedEventArgs e)
+    {
+        _expandedAssemblyGroups.Clear();
+        RebuildPartList();
+    }
+
+    /// <summary>「展开」：展开全部装配体。</summary>
+    private void PartsExpandButton_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var part in _scene.Parts)
+            _expandedAssemblyGroups.Add(AssemblyResolver.RootOf(_scene, part.Id));
+        RebuildPartList();
+    }
+
     /// <summary>零件库：分类抽屉（大类 → 子类），每个条目是一块带预览图的瓦片。</summary>
     private void BuildLibrary()
     {
         LibraryHost.Children.Clear();
         _drawerRefs.Clear();
+        _tileRefs.Clear();
         foreach (var group in PartLibrary.Groups)
             LibraryHost.Children.Add(BuildDrawer(group, 0));
+    }
+
+    // ── 左栏搜索：库瓦片 / 场景光学件 / 场景零件统一过滤 ─────────────────────
+
+    /// <summary>关键字是否命中（空关键字视为全部命中；大小写不敏感）。</summary>
+    private bool MatchesFilter(params string?[] fields)
+    {
+        if (_filter.Length == 0) return true;
+        foreach (string? f in fields)
+        {
+            if (!string.IsNullOrEmpty(f) && f.Contains(_filter, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private bool MatchesLibraryItem(LibraryItem item) =>
+        MatchesFilter(item.Key, item.Label, item.Short);
+
+    private int CountLibraryMatches(LibraryGroup group) =>
+        group.Items.Count(MatchesLibraryItem) + group.Children.Sum(CountLibraryMatches);
+
+    private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _filter = (sender as TextBox)?.Text?.Trim() ?? string.Empty;
+        // 只重建三个列表宿主，不重建属性面板（保住 A10 的输入会话合并键）。
+        RebuildElementList();
+        RebuildPartList();
+        ApplyLibraryFilter();
+    }
+
+    /// <summary>
+    /// 按关键字过滤元件库：只改可见性与计数，不重建瓦片。
+    /// 过滤时命中抽屉强制展开并显示「命中/总数」；清空关键字后恢复用户原先的折叠状态。
+    /// </summary>
+    private void ApplyLibraryFilter()
+    {
+        foreach (var group in PartLibrary.Groups) ApplyDrawerFilter(group);
+    }
+
+    private void ApplyDrawerFilter(LibraryGroup group)
+    {
+        bool filtering = _filter.Length > 0;
+        int matches = filtering ? CountLibraryMatches(group) : group.TotalCount;
+        bool open = filtering ? matches > 0 : IsDrawerOpen(group);
+
+        if (_drawerRefs.TryGetValue(group.Key, out var refs))
+        {
+            refs.Body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            refs.Chevron.Text = open ? "▾" : "▸";
+            refs.Count.Text = filtering
+                ? $"{matches}/{group.TotalCount}"
+                : group.TotalCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        foreach (var item in group.Items)
+        {
+            if (_tileRefs.TryGetValue(item.Key, out var tile))
+                tile.Visibility = MatchesLibraryItem(item) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        foreach (var child in group.Children) ApplyDrawerFilter(child);
     }
 
     private FrameworkElement BuildDrawer(LibraryGroup group, int depth)
@@ -251,7 +333,7 @@ public sealed partial class MainPage : Page
         var count = new TextBlock
         {
             Text = group.TotalCount.ToString(),
-            FontSize = 10,
+            FontSize = fs200,
             Foreground = TBrush("ObNeutralForeground3"),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -286,13 +368,18 @@ public sealed partial class MainPage : Page
         if (group.Items.Count > 0)
         {
             var wrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
-            foreach (var item in group.Items) wrap.Children.Add(BuildTile(item));
+            foreach (var item in group.Items)
+            {
+                var tile = BuildTile(item);
+                _tileRefs[item.Key] = tile;
+                wrap.Children.Add(tile);
+            }
             body.Children.Add(wrap);
         }
         foreach (var child in group.Children)
             body.Children.Add(BuildDrawer(child, depth + 1));
 
-        _drawerRefs[group.Key] = (body, chevron);
+        _drawerRefs[group.Key] = (body, chevron, count);
 
         var container = new StackPanel();
         container.Children.Add(header);

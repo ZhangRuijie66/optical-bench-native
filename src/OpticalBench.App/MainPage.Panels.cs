@@ -76,7 +76,8 @@ public sealed partial class MainPage
     // ── 列表行（光学件 / 零件共用） ─────────────────────────────────────────
 
     private Border EntityRow(string name, Brush dot, bool selected, bool visible,
-        Action onSelect, Action onToggleVisible, Action onDelete, string deleteTip)
+        Action onSelect, Action onToggleVisible, Action onDelete, string deleteTip,
+        string? meta = null, bool metaPositive = false)
     {
         double thin = (double)App.Current.Resources["ObStrokeThin"];
         double xs = (double)App.Current.Resources["ObSpacingXS"];
@@ -97,6 +98,7 @@ public sealed partial class MainPage
         var g = new Grid { ColumnSpacing = xs };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(s) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -120,6 +122,24 @@ public sealed partial class MainPage
         Grid.SetColumn(nameBlock, 1);
         g.Children.Add(nameBlock);
 
+        // 行内状态徽标（「追迹」「已装」）：比把状态拼进名称更省宽度，扫描时也不用逐行读文字。
+        if (!string.IsNullOrEmpty(meta))
+        {
+            var metaBlock = new TextBlock
+            {
+                Text = meta,
+                FontSize = fs200,
+                Foreground = metaPositive ? TBrush("ObBrandForeground1") : TBrush("ObNeutralForeground3"),
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 64,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(xs, 0, 0, 0),
+            };
+            AutomationProperties.SetName(metaBlock, meta);
+            Grid.SetColumn(metaBlock, 2);
+            g.Children.Add(metaBlock);
+        }
+
         var vis = new Button
         {
             Content = visible ? "隐" : "显",
@@ -130,7 +150,7 @@ public sealed partial class MainPage
         };
         AutomationProperties.SetName(vis, "显示/隐藏");
         vis.Click += (_, _) => onToggleVisible();
-        Grid.SetColumn(vis, 2);
+        Grid.SetColumn(vis, 3);
         g.Children.Add(vis);
 
         // B3：行内危险操作默认中性色，悬停 / 键盘聚焦时才变红。
@@ -158,7 +178,7 @@ public sealed partial class MainPage
         del.GotFocus += (_, _) => SetDanger(true);
         del.LostFocus += (_, _) => SetDanger(del.IsPointerOver);
         del.Click += (_, _) => onDelete();
-        Grid.SetColumn(del, 3);
+        Grid.SetColumn(del, 4);
         g.Children.Add(del);
 
         row.Child = g;
@@ -171,17 +191,27 @@ public sealed partial class MainPage
     private void RebuildElementList()
     {
         ElementListHost.Children.Clear();
-        ElementCount.Text = _scene.Elements.Count.ToString(CultureInfo.InvariantCulture);
+        int shown = 0;
 
         foreach (var el in _scene.Elements)
         {
+            if (!MatchesFilter(el.Name, el.Id, el.Type.ToString())) continue;
+            shown++;
+            bool traced = _resolved?.Optic(el.Id)?.Traced == true;
             ElementListHost.Children.Add(EntityRow(
                 el.Name, DotBrush(el), el.Id == _selectedId, el.Visible,
                 () => Select(el.Id),
                 () => ToggleVisibility(el.Id),
                 () => DeleteEntity(el.Id),
-                "删除（Delete）"));
+                "删除（Delete）",
+                meta: traced ? "追迹" : null,
+                metaPositive: traced));
         }
+
+        ElementCount.Text = _filter.Length > 0
+            ? $"{shown}/{_scene.Elements.Count}"
+            : _scene.Elements.Count.ToString(CultureInfo.InvariantCulture);
+        ElementCount.Foreground = _filter.Length > 0 ? TBrush("ObNeutralForeground3") : TBrush("ObBrandForeground1");
     }
 
     // ── 零件列表 ────────────────────────────────────────────────────────────
@@ -192,13 +222,22 @@ public sealed partial class MainPage
     private void RebuildPartList()
     {
         PartListHost.Children.Clear();
-        PartCount.Text = _scene.Parts.Count.ToString(CultureInfo.InvariantCulture);
+        bool filtering = _filter.Length > 0;
+
+        // 每套装配体的成员总数（过滤时组头显示「命中/总数」）。
+        var totalByRoot = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var part in _scene.Parts)
+        {
+            string r = AssemblyResolver.RootOf(_scene, part.Id);
+            totalByRoot[r] = totalByRoot.TryGetValue(r, out int c) ? c + 1 : 1;
+        }
 
         // B1：零件按装配体分组 —— ParentId 链最顶上的根零件为一套，同根的全部零件归一组。
         var byRoot = new Dictionary<string, List<Part>>(StringComparer.Ordinal);
         var rootOrder = new List<string>();
         foreach (var part in _scene.Parts)
         {
+            if (!MatchesFilter(part.Name, part.ModelKey, part.Kind.ToString())) continue;
             string rootId = AssemblyResolver.RootOf(_scene, part.Id);
             if (!byRoot.TryGetValue(rootId, out var members))
             {
@@ -209,31 +248,50 @@ public sealed partial class MainPage
             members.Add(part);
         }
 
+        // 选中零件所在的装配体自动展开：否则会出现「选中了却在折叠组里看不见」。
+        if (_selectedId is not null && _scene.FindPart(_selectedId) is not null)
+            _expandedAssemblyGroups.Add(AssemblyResolver.RootOf(_scene, _selectedId));
+
         int groupNo = 0;
+        int shownParts = 0;
         foreach (var rootId in rootOrder)
         {
             var members = byRoot[rootId];
+            shownParts += members.Count;
             if (members.Count <= 1) AddPartRow(PartListHost, members[0]);   // 散件：仍是一行，不包组
-            else AddAssemblyGroup(++groupNo, rootId, members);
+            else AddAssemblyGroup(++groupNo, rootId, members,
+                totalByRoot.TryGetValue(rootId, out int total) ? total : members.Count, filtering);
         }
+
+        PartCount.Text = filtering
+            ? $"{shownParts}/{_scene.Parts.Count}"
+            : _scene.Parts.Count.ToString(CultureInfo.InvariantCulture);
+        PartCount.Foreground = filtering ? TBrush("ObNeutralForeground3") : TBrush("ObBrandForeground1");
     }
 
     private void AddPartRow(StackPanel host, Part part)
     {
-        string state = part.ParentId is null ? "" : " · 已装";
         host.Children.Add(EntityRow(
-            part.Name + state, KindBrush(part.Kind), part.Id == _selectedId, part.Visible,
+            part.Name, KindBrush(part.Kind), part.Id == _selectedId, part.Visible,
             () => Select(part.Id),
             () => ToggleVisibility(part.Id),
             () => DeleteEntity(part.Id),
-            "删除零件（挂在它上面的零件会留在原地）"));
+            "删除零件（挂在它上面的零件会留在原地）",
+            meta: part.ParentId is null ? null : "已装"));
     }
 
     /// <summary>一套装配体（根零件 + 它的全部子零件）的折叠组：组头 + 可折叠的成员行。</summary>
-    private void AddAssemblyGroup(int index, string rootId, IReadOnlyList<Part> members)
+    private void AddAssemblyGroup(int index, string rootId, IReadOnlyList<Part> members, int totalInGroup, bool filtering)
     {
         double xs = (double)App.Current.Resources["ObSpacingXS"];
         bool open = _expandedAssemblyGroups.Contains(rootId);
+        string rootModel = _scene.FindPart(rootId)?.ModelKey ?? string.Empty;
+        string countText = filtering
+            ? $"{members.Count}/{totalInGroup}"
+            : members.Count.ToString(CultureInfo.InvariantCulture);
+        string groupTitle = rootModel.Length > 0
+            ? $"装配体 {index} · {rootModel} · {countText} 件"
+            : $"装配体 {index} · {countText} 件";
 
         var chevron = new TextBlock
         {
@@ -245,7 +303,7 @@ public sealed partial class MainPage
         };
         var title = new TextBlock
         {
-            Text = $"装配体 {index} · {members.Count} 件",
+            Text = groupTitle,
             FontSize = (double)App.Current.Resources["ObFontSizeBase200"],
             FontWeight = new FontWeight(600),
             Foreground = TBrush("ObNeutralForeground2"),
@@ -270,8 +328,10 @@ public sealed partial class MainPage
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(4),
         };
-        AutomationProperties.SetName(header, $"装配体 {index}（{members.Count} 件）");
-        ToolTipService.SetToolTip(header, "一套装配体（支架 → 接杆 → 镜架）：点击折叠 / 展开");
+        AutomationProperties.SetName(header, $"装配体 {index}（{countText} 件）");
+        ToolTipService.SetToolTip(header,
+            "一套装配体（支架 → 接杆 → 镜架）：点击折叠 / 展开\n" +
+            string.Join(" → ", members.Select(m => m.ModelKey)));
 
         var body = new StackPanel { Visibility = open ? Visibility.Visible : Visibility.Collapsed };
         header.Click += (_, _) =>

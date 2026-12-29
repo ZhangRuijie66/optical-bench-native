@@ -36,6 +36,18 @@
             <Setter Property="FontSize" Value="{StaticResource ObFontSizeBase200}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- 左栏列表头部的迷你按钮（收起 / 展开全部）：只做文字按钮，不抢列表行高。 -->
+        <Style x:Key="ObMiniButton" TargetType="Button">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="{StaticResource ObPadSNudge}" />
+            <Setter Property="CornerRadius" Value="{StaticResource ObCornerMedium}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="{StaticResource ObFontSizeBase200}" />
+            <Setter Property="Foreground" Value="{ThemeResource ObNeutralForeground3}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </Page.Resources>
 
     <Grid x:Name="RootGrid" Background="{ThemeResource ObNeutralBackground1}" RequestedTheme="Default">
@@ -137,6 +149,11 @@
                         ToolTipService.ToolTip="收起/展开左栏" Click="LeftToggle_Click" />
                 <ScrollViewer x:Name="LeftBody" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel Padding="{StaticResource ObPadM}">
+                        <!-- 搜索：同时过滤元件库瓦片、场景光学件与场景零件（含装配体成员）。 -->
+                        <TextBox x:Name="FilterBox" Height="{StaticResource ObHeightControl}"
+                                 FontSize="{ThemeResource ObFontSizeBase200}"
+                                 PlaceholderText="搜索名称 / 型号…"
+                                 Margin="0,0,0,8" TextChanged="FilterBox_TextChanged" />
                         <TextBlock Text="元件库" FontSize="{ThemeResource ObFontSizeBase300}"
                                    FontWeight="{StaticResource ObWeightSemibold}"
                                    Foreground="{ThemeResource ObNeutralForeground2}"
@@ -159,9 +176,21 @@
                             <TextBlock Text="场景零件" FontSize="{ThemeResource ObFontSizeBase300}"
                                        FontWeight="{StaticResource ObWeightSemibold}"
                                        Foreground="{ThemeResource ObNeutralForeground2}" />
-                            <TextBlock x:Name="PartCount" HorizontalAlignment="Right"
-                                       FontSize="{ThemeResource ObFontSizeBase200}"
-                                       Foreground="{ThemeResource ObBrandForeground1}" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                                        Spacing="{StaticResource ObSpacingXS}" VerticalAlignment="Center">
+                                <TextBlock x:Name="PartCount" VerticalAlignment="Center"
+                                           Margin="0,0,4,0"
+                                           FontSize="{ThemeResource ObFontSizeBase200}"
+                                           Foreground="{ThemeResource ObBrandForeground1}" />
+                                <Button x:Name="PartsCollapseButton" Content="收起"
+                                        Style="{StaticResource ObMiniButton}"
+                                        ToolTipService.ToolTip="折叠全部装配体"
+                                        Click="PartsCollapseButton_Click" />
+                                <Button x:Name="PartsExpandButton" Content="展开"
+                                        Style="{StaticResource ObMiniButton}"
+                                        ToolTipService.ToolTip="展开全部装配体"
+                                        Click="PartsExpandButton_Click" />
+                            </StackPanel>
                         </Grid>
                         <StackPanel x:Name="PartListHost" />
                         <TextBlock x:Name="LeftHint" Margin="0,12,0,0"
