@@ -381,6 +381,20 @@
                            Foreground="{ThemeResource ObNeutralForeground1}" />
                 <TextBlock x:Name="SimSubtitle" FontSize="{ThemeResource ObFontSizeBase200}" TextWrapping="Wrap"
                            Foreground="{ThemeResource ObNeutralForeground3}" />
+                <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,6,0,0">
+                    <TextBlock Text="模式" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center"
+                               Foreground="{ThemeResource ObNeutralForeground2}" />
+                    <ComboBox x:Name="SimModeCombo" Width="220" SelectedIndex="0"
+                              AutomationProperties.AutomationId="SimModeCombo"
+                              SelectionChanged="SimPanelControl_Changed">
+                        <ComboBoxItem Content="线性 2D-SIM" />
+                        <ComboBoxItem Content="饱和非线性（mMax=2）" />
+                        <ComboBoxItem Content="3I 六角（7 帧）" />
+                        <ComboBoxItem Content="OS-SIM 切片" />
+                    </ComboBox>
+                    <CheckBox x:Name="SimNoiseCheck" Content="散粒噪声（1000 光子）" MinWidth="0" Click="SimPanelControl_Click"
+                              FontSize="{ThemeResource ObFontSizeBase200}" AutomationProperties.AutomationId="SimNoiseCheck" />
+                </StackPanel>
             </StackPanel>
             <ScrollViewer Grid.Row="1">
                 <StackPanel Margin="32,16,32,16" Spacing="12">
@@ -396,7 +410,7 @@
                             <Image x:Name="SimReconImage" Width="360" Height="360" Stretch="Uniform" />
                         </StackPanel>
                         <StackPanel Spacing="6">
-                            <TextBlock Text="原始采集（3 方向 × 3 相位 = 9 帧）" FontSize="{ThemeResource ObFontSizeBase300}"
+                            <TextBlock x:Name="SimFramesTitle" Text="原始采集（3 方向 × 3 相位 = 9 帧）" FontSize="{ThemeResource ObFontSizeBase300}"
                                        FontWeight="{StaticResource ObWeightSemibold}" Foreground="{ThemeResource ObNeutralForeground2}" />
                             <Image x:Name="SimFramesImage" Width="360" Height="360" Stretch="Uniform" />
                         </StackPanel>
