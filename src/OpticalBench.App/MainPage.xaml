@@ -98,6 +98,10 @@
                     <Button x:Name="ClearButton" Content="清空" Style="{StaticResource ObToolButton}"
                             ToolTipService.ToolTip="危险操作：清空所有元件" Click="ClearButton_Click"
                             PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
+                    <Button x:Name="ExportButton" Content="导出…" Style="{StaticResource ObToolButton}"
+                            AutomationProperties.AutomationId="ExportButton"
+                            ToolTipService.ToolTip="导出型号清单（CSV）或场景图片（PNG）" Click="ExportButton_Click"
+                            PointerEntered="ToolButton_PointerEntered" PointerExited="ToolButton_PointerExited" />
                     <TextBlock x:Name="ProjectNameText" VerticalAlignment="Center" Margin="10,0,0,0"
                                FontSize="{ThemeResource ObFontSizeBase200}" MaxWidth="260"
                                Foreground="{ThemeResource ObNeutralForeground2}"
