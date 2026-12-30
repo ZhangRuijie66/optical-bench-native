@@ -10,6 +10,7 @@
   tools/thorlabs/manifest.json 型号 → Thorlabs 官方 STEP 来源清单（可追溯）
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -327,6 +328,8 @@ def main():
     ap.add_argument('--steps', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--manifest', default=None)
+    ap.add_argument('--force', action='store_true',
+                    help='允许覆盖现有模型包里本脚本不认识的条目（例如五轴架拆分出的 *-CELL 条目）')
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     asset_index = {}
@@ -394,10 +397,25 @@ def main():
         pos, nrm, idx, vol = normalize_spec(sp, pos, nrm, idx)
         emit(sp['key'], sp, part, pos, nrm, idx, vol, title)
 
+    # 覆盖前守卫：现有包里有本脚本不会生成的条目（如 append / split 产出的 K5X1-CELL）时拒绝静默覆盖，
+    # 否则一次全量重生成就会把拆分网格悄悄丢掉，加载器随后找不到可动座。
+    existing_json = os.path.join(args.out, 'models.json')
+    if os.path.exists(existing_json) and not args.force:
+        try:
+            old_models = json.load(open(existing_json, encoding='utf8')).get('models', {})
+        except Exception:
+            old_models = {}
+        lost = sorted(k for k in old_models if k not in models)
+        if lost:
+            raise SystemExit(
+                f'拒绝覆盖：{existing_json} 里有本次不会生成的条目 {lost}（可能来自 split/append）。'
+                f'确需全量重建请加 --force，或改用 append_models.py 追加新条目。')
+
     meta = dict(
         source='Thorlabs 官方 3D CAD (STEP) 模型，经 tools/thorlabs/convert_step_models.py 转换为三角网格',
         generated=time.strftime('%Y-%m-%d'),
         totalTris=total_tris,
+        binSha256=hashlib.sha256(bytes(blob)).hexdigest(),
         models=models,
     )
     with open(os.path.join(args.out, 'models.json'), 'w', encoding='utf8') as f:

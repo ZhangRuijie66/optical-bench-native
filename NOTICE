@@ -4,11 +4,16 @@ NOTICE
 由 Thorlabs 官方发布的 3D CAD（STEP）模型转换而来，其版权归 Thorlabs 所有。
 这些网格仅用于本程序中光学元件与结构件的装配可视化。
 
-逐条来源（型号、STEP 文件名、下载地址、sha256、抓取时间）见 tools/thorlabs/manifest.json。
+逐条来源见 tools/thorlabs/manifest.json：每条记录型号、官方 STEP 文件名、下载地址与抓取时间；
+其中 4 条带原始 STEP 的 sha256（早期抓取未记录，其余 47 条没有）。
+模型包自身带完整性校验：models.json 的 binSha256 等于 models.bin 的 SHA-256，加载器读包时核对。
 
 相关工具：
-  tools/thorlabs/fetch_steps.py         按型号获取官方 STEP，重命名为 <型号>.step 并记录 sha256
-  tools/thorlabs/convert_step_models.py 将 STEP 三角化为上述 models.json / models.bin
+  tools/thorlabs/fetch_steps.py          按型号获取官方 STEP，重命名为 <型号>.step 并记录 sha256
+  tools/thorlabs/convert_step_models.py  将 STEP 三角化为上述 models.json / models.bin（写出 binSha256）
+  tools/thorlabs/append_models.py        向现有模型包追加新条目（不动既有条目的字节）
+  tools/thorlabs/split_models.py         把单个 STEP 按实体拆成多条（如五轴架 frame + cell）
+  tools/thorlabs/repack_models.py        按替换映射重排模型包并自检
 
 本说明不构成对 Thorlabs 模型的再发布许可，也不表示已获得 Thorlabs 的额外授权。
 如需在本程序之外使用或再分发这些网格，请自行核实 Thorlabs 的适用条款。

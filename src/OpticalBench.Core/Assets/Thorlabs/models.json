@@ -2,6 +2,7 @@
  "source": "Thorlabs 官方 3D CAD (STEP) 模型，经 tools/thorlabs/convert_step_models.py 转换为三角网格",
  "generated": "2026-12-19",
  "totalTris": 484769,
+ "binSha256": "4d713d1f8ed510806f7f1fd8416263a9cd511c000e67cb978cb485711a55bb8c",
  "models": {
   "SM1L03": {
    "part": "SM1L03",
