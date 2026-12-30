@@ -122,6 +122,7 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
+        InitSimPanel();
 
         // 启动时的空场景就是第 0 个状态，也是初始的「已保存」基线；打开 / 新建项目时 ApplyOpenedProject 会再清空并重建基线。
         ResetHistoryBaseline();

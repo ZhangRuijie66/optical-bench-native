@@ -391,9 +391,28 @@
                         <ComboBoxItem Content="饱和非线性（mMax=2）" />
                         <ComboBoxItem Content="3I 六角（7 帧）" />
                         <ComboBoxItem Content="OS-SIM 切片" />
+                        <ComboBoxItem Content="轴向 z（1D 条带）" />
                     </ComboBox>
                     <CheckBox x:Name="SimNoiseCheck" Content="散粒噪声（1000 光子）" MinWidth="0" Click="SimPanelControl_Click"
                               FontSize="{ThemeResource ObFontSizeBase200}" AutomationProperties.AutomationId="SimNoiseCheck" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                    <TextBlock Text="照明周期" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center"
+                               Foreground="{ThemeResource ObNeutralForeground2}" />
+                    <NumberBox x:Name="SimPeriodBox" Width="108" Minimum="0.20" Maximum="0.60" SmallChange="0.02" Value="0.36"
+                               ValueChanged="SimParamBox_Changed" AutomationProperties.AutomationId="SimPeriodBox" />
+                    <TextBlock Text="μm" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{ThemeResource ObNeutralForeground3}" />
+                    <TextBlock Text="调制深度" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center"
+                               Foreground="{ThemeResource ObNeutralForeground2}" />
+                    <NumberBox x:Name="SimDepthBox" Width="108" Minimum="0.10" Maximum="1.00" SmallChange="0.05" Value="0.90"
+                               ValueChanged="SimParamBox_Changed" AutomationProperties.AutomationId="SimDepthBox" />
+                    <TextBlock Text="PSF σ" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center" Margin="10,0,0,0"
+                               Foreground="{ThemeResource ObNeutralForeground2}" />
+                    <NumberBox x:Name="SimSigmaBox" Width="108" Minimum="0.04" Maximum="0.16" SmallChange="0.01" Value="0.08"
+                               ValueChanged="SimParamBox_Changed" AutomationProperties.AutomationId="SimSigmaBox" />
+                    <TextBlock Text="μm" FontSize="{ThemeResource ObFontSizeBase200}" VerticalAlignment="Center"
+                               Foreground="{ThemeResource ObNeutralForeground3}" />
                 </StackPanel>
             </StackPanel>
             <ScrollViewer Grid.Row="1">
@@ -418,6 +437,8 @@
                 </StackPanel>
             </ScrollViewer>
             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="32,0,32,24">
+                <Button x:Name="SimExportButton" Content="导出对比图…" Height="32" FontSize="14" Padding="12,6" CornerRadius="4"
+                        AutomationProperties.AutomationId="SimExportButton" Click="SimExportButton_Click" />
                 <Button x:Name="SimCloseButton" Content="关闭" Height="32" FontSize="14" Padding="12,6" CornerRadius="4"
                         AutomationProperties.AutomationId="SimCloseButton" Click="SimCloseButton_Click" />
             </StackPanel>
