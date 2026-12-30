@@ -752,7 +752,7 @@ public sealed partial class MainPage : Page
         var corner = (CornerRadius)App.Current.Resources["ObCornerMedium"];
         var border = (Thickness)App.Current.Resources["ObBorderAll"];
         var stroke = (Brush)App.Current.Resources["ObNeutralStroke1"];
-        foreach (var b in new[] { PortalButton, SaveButton, UndoButton, RedoButton, LoadButton, ClearButton, ExportButton })
+        foreach (var b in new[] { PortalButton, SaveButton, UndoButton, RedoButton, LoadButton, ClearButton, ExportButton, SimOpenButton })
         {
             b.Height = height;
             b.FontSize = fontSize;

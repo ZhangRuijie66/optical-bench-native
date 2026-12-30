@@ -233,6 +233,14 @@
                             ToolTipService.ToolTip="适应窗口（双击画布空白 / Ctrl+0）" Click="ViewPreset_Click" />
                 </StackPanel>
 
+                <!-- SIM 重构演示入口：视口左上角（样式在 ApplyToolButtons 里统一补齐） -->
+                <Button x:Name="SimOpenButton" Content="SIM 重构…" Style="{StaticResource ObToolButton}"
+                        AutomationProperties.AutomationId="SimOpenButton"
+                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Margin="{StaticResource ObPadS}"
+                        ToolTipService.ToolTip="打开 SIM 重构面板（合成分辨率靶：宽场对照 vs 线性 2D-SIM 重构）"
+                        Click="SimOpenButton_Click" />
+
                 <!-- 浮动条覆盖层：空白区域不拦截指针 -->
                 <Canvas x:Name="HudCanvas">
                 </Canvas>
@@ -357,6 +365,48 @@
 
             <TextBlock x:Name="PortalFooter" Grid.Row="3" Margin="72,0,72,24" FontSize="12"
                        Foreground="{ThemeResource ObNeutralForeground3}" TextWrapping="Wrap" />
+        </Grid>
+
+        <!-- SIM 重构演示覆盖层：宽场对照 + 原始采集 9 帧 + 重构结果 -->
+        <Grid x:Name="SimOverlay" Grid.RowSpan="3" Canvas.ZIndex="6" Visibility="Collapsed"
+              Background="{ThemeResource ObNeutralBackground1}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Grid.Row="0" Margin="32,24,32,0" Spacing="6">
+                <TextBlock Text="SIM 重构（演示）" FontSize="{ThemeResource ObFontSizeBase500}"
+                           FontWeight="{StaticResource ObWeightSemibold}"
+                           Foreground="{ThemeResource ObNeutralForeground1}" />
+                <TextBlock x:Name="SimSubtitle" FontSize="{ThemeResource ObFontSizeBase200}" TextWrapping="Wrap"
+                           Foreground="{ThemeResource ObNeutralForeground3}" />
+            </StackPanel>
+            <ScrollViewer Grid.Row="1">
+                <StackPanel Margin="32,16,32,16" Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="宽场（对照）" FontSize="{ThemeResource ObFontSizeBase300}"
+                                       FontWeight="{StaticResource ObWeightSemibold}" Foreground="{ThemeResource ObNeutralForeground2}" />
+                            <Image x:Name="SimWideImage" Width="360" Height="360" Stretch="Uniform" />
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="SIM 重构" FontSize="{ThemeResource ObFontSizeBase300}"
+                                       FontWeight="{StaticResource ObWeightSemibold}" Foreground="{ThemeResource ObNeutralForeground2}" />
+                            <Image x:Name="SimReconImage" Width="360" Height="360" Stretch="Uniform" />
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="原始采集（3 方向 × 3 相位 = 9 帧）" FontSize="{ThemeResource ObFontSizeBase300}"
+                                       FontWeight="{StaticResource ObWeightSemibold}" Foreground="{ThemeResource ObNeutralForeground2}" />
+                            <Image x:Name="SimFramesImage" Width="360" Height="360" Stretch="Uniform" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="32,0,32,24">
+                <Button x:Name="SimCloseButton" Content="关闭" Height="32" FontSize="14" Padding="12,6" CornerRadius="4"
+                        AutomationProperties.AutomationId="SimCloseButton" Click="SimCloseButton_Click" />
+            </StackPanel>
         </Grid>
 
         <!-- 从零件库拖出来时跟着指针的标签（不拦截指针） -->
